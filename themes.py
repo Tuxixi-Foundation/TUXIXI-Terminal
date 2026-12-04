@@ -1,11 +1,7 @@
-import glob
 import json
 import os
 import re
-import shutil
-import subprocess
 import tempfile
-import urllib.parse
 import gi
 
 gi.require_version("Gdk", "4.0")
@@ -44,7 +40,7 @@ THEME_NAMES = []
 _CUSTOM_THEMES = {}
 BLUR_MODES = ("off", "static", "smoky")
 TRANSLUCENT_ALPHA = 0.52
-SMOKY_ALPHA = 0.87
+SMOKY_ALPHA = 0.79
 
 DEFAULT_DARK_PALETTE = (
     "#1E2028", "#F87171", "#4ADE80", "#FACC15",
@@ -210,7 +206,7 @@ def _atomic_write_custom_themes(custom_map, path=None):
 
 
 def reload_themes():
-    """Daxili + istifadəçinin şəxsi temalarını THEMES və THEME_NAMES içinə yükləyir."""
+    """Load built-in and user custom themes into THEMES and THEME_NAMES."""
     custom = load_custom_themes()
     _CUSTOM_THEMES.clear()
     _CUSTOM_THEMES.update(custom)
@@ -250,20 +246,44 @@ def delete_custom_theme(name):
 reload_themes()
 
 
-def get_effective_fg_hex(theme_name, transparent=False, blur_mode="off"):
-    """Şəffaf/blur rejimdə oxunaqlı olan tema mətn rəngini qoruyur, tünd mətni ağa çevirir."""
-    _bg_hex, fg_hex = THEMES.get(theme_name, BUILTIN_THEMES["Alacritty Dark"])
-    if transparent or blur_mode in ("static", "smoky"):
-        if hex_to_luminance(fg_hex) >= 0.22:
-            return fg_hex
+def get_effective_fg_hex(
+    theme_name,
+    transparent=False,
+    blur_mode="off",
+    text_color="",
+    blur_text_color="",
+):
+    """Return the effective text color for the active mode:
+    - Static / Smoky / Glass: ignores normal theme; uses blur_text_color or default white (#F8FAFC).
+    - Normal mode: uses text_color if set, otherwise the selected theme's foreground color.
+    """
+    is_blur_or_glass = bool(transparent) or blur_mode in ("static", "smoky")
+    if is_blur_or_glass:
+        if isinstance(blur_text_color, str) and HEX_RE.match(blur_text_color.strip()):
+            return blur_text_color.strip().upper()
         return "#F8FAFC"
+
+    if isinstance(text_color, str) and HEX_RE.match(text_color.strip()):
+        return text_color.strip().upper()
+
+    _bg_hex, fg_hex = THEMES.get(theme_name, BUILTIN_THEMES["Alacritty Dark"])
     return fg_hex
 
 
-def get_colors(theme_name, transparent=False, blur_mode="off"):
+def get_colors(
+    theme_name,
+    transparent=False,
+    blur_mode="off",
+    text_color="",
+    blur_text_color="",
+):
     bg_hex, _fg_hex = THEMES.get(theme_name, BUILTIN_THEMES["Alacritty Dark"])
     eff_fg_hex = get_effective_fg_hex(
-        theme_name, transparent=transparent, blur_mode=blur_mode
+        theme_name,
+        transparent=transparent,
+        blur_mode=blur_mode,
+        text_color=text_color,
+        blur_text_color=blur_text_color,
     )
     bg = Gdk.RGBA()
     fg = Gdk.RGBA()
@@ -280,22 +300,28 @@ def get_colors(theme_name, transparent=False, blur_mode="off"):
     return bg, fg
 
 
-def get_palette(theme_name, transparent=False, blur_mode="off"):
-    """Temaya uyğun 16-rəngli ANSI palitrasını Gdk.RGBA siyahısı olaraq qaytarır."""
-    bg_hex, _fg_hex = THEMES.get(theme_name, BUILTIN_THEMES["Alacritty Dark"])
-    effective_dark = (
-        transparent
-        or blur_mode in ("static", "smoky")
-        or is_dark_color(bg_hex)
-    )
+_PALETTE_CACHE = {}
 
-    if effective_dark:
-        if theme_name in THEME_PALETTES and is_dark_color(bg_hex):
-            hex_palette = THEME_PALETTES[theme_name]
-        else:
-            hex_palette = DEFAULT_DARK_PALETTE
+
+def get_palette(
+    theme_name,
+    transparent=False,
+    blur_mode="off",
+):
+    """Return the cached 16-color ANSI palette as a list of Gdk.RGBA."""
+    bg_hex, _fg_hex = THEMES.get(theme_name, BUILTIN_THEMES["Alacritty Dark"])
+    is_blur_or_glass = bool(transparent) or blur_mode in ("static", "smoky")
+
+    if is_blur_or_glass:
+        hex_palette = DEFAULT_DARK_PALETTE
+    elif is_dark_color(bg_hex):
+        hex_palette = THEME_PALETTES.get(theme_name, DEFAULT_DARK_PALETTE)
     else:
         hex_palette = THEME_PALETTES.get(theme_name, DEFAULT_LIGHT_PALETTE)
+
+    cached = _PALETTE_CACHE.get(hex_palette)
+    if cached is not None:
+        return list(cached)
 
     palette = []
     for color_hex in hex_palette:
@@ -303,12 +329,15 @@ def get_palette(theme_name, transparent=False, blur_mode="off"):
         rgba.parse(color_hex)
         rgba.alpha = 1.0
         palette.append(rgba)
+    _PALETTE_CACHE[hex_palette] = tuple(palette)
     return palette
 
 
 def _clean_path(raw_path):
     if not raw_path:
         return None
+    import urllib.parse
+
     path = raw_path.strip().strip("'\"")
     if path.startswith("file://"):
         path = path[7:]
@@ -319,6 +348,8 @@ def _clean_path(raw_path):
         return path
 
     if os.path.isdir(path):
+        import glob
+
         for sub in ("contents/images_dark", "contents/images", ""):
             search_dir = os.path.join(path, sub) if sub else path
             if os.path.isdir(search_dir):
@@ -332,6 +363,9 @@ def _clean_path(raw_path):
 
 
 def _run_quick_cmd(argv, timeout=0.35):
+    import shutil
+    import subprocess
+
     if not argv or not shutil.which(argv[0]):
         return ""
     try:
@@ -400,7 +434,7 @@ def _detect_hyprpaper_wallpaper(home):
         try:
             with open(cfg, "r", encoding="utf-8", errors="ignore") as f:
                 content = f.read()
-            # 1) wallpaper = monitor,/path və ya path = /path (yeni blok sintaksisi)
+            # 1) wallpaper = monitor,/path or path = /path (new block syntax)
             for pattern in (
                 r"^\s*wallpaper\s*=\s*(?:[^,\n]*,)?\s*(.+)$",
                 r"^\s*path\s*=\s*(.+)$",
@@ -434,7 +468,7 @@ def _detect_waypaper_wallpaper(home):
 
 
 def _detect_proc_wallpaper():
-    """Aktiv swaybg / wbg proseslərindən divar kağızı yolunu oxuyur."""
+    """Read the wallpaper path from running swaybg / wbg processes."""
     uid = os.getuid()
     try:
         entries = list(os.scandir("/proc"))
@@ -519,6 +553,8 @@ def _detect_kde_wallpaper(home):
 
 
 def _detect_lxqt_wallpaper(home):
+    import glob
+
     for cfg in glob.glob(os.path.join(home, ".config/pcmanfm-qt/*/settings.conf")):
         try:
             with open(cfg, "r", encoding="utf-8", errors="ignore") as f:
@@ -621,7 +657,7 @@ def _detect_wayland_wallpaper(home):
 
 
 def detect_wallpaper_path():
-    """Aktiv masaüstü mühitinə uyğun cari divar kağızını aşkarlayır."""
+    """Detect the current desktop wallpaper for the active environment."""
     home = os.path.expanduser("~")
     desktop = (
         os.environ.get("XDG_CURRENT_DESKTOP", "")
