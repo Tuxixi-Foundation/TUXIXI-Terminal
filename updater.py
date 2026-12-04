@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.1.2"
 MANIFEST_SCHEMA = 1
 MANIFEST_FILENAME = "manifest.json"
 
