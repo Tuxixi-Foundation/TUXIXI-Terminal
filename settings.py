@@ -1,3 +1,5 @@
+import ctypes
+import gc
 import json
 import os
 import sys
@@ -9,7 +11,7 @@ gi.require_version("GObject", "2.0")
 from gi.repository import GLib, GObject
 from themes import THEME_NAMES, BLUR_MODES
 
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.1.2"
 
 DEFAULT_SETTINGS = {
     "font": "Monospace",
@@ -17,7 +19,129 @@ DEFAULT_SETTINGS = {
     "theme": "Alacritty Dark",
     "transparent": False,
     "blur_mode": "off",  # "off" | "static" | "smoky"
+    "text_color": "",  # "" = use theme's own text color
+    "blur_text_color": "",  # "" = default white (#F8FAFC)
+    "lock_text_color": False,  # True = keep text color across all themes
 }
+
+PREFERRED_MONO_FONTS = (
+    "Monospace",
+    "JetBrains Mono",
+    "JetBrainsMono Nerd Font",
+    "JetBrainsMono Nerd Font Mono",
+    "Fira Code",
+    "FiraCode Nerd Font",
+    "Cascadia Code",
+    "Cascadia Code NF",
+    "Cascadia Mono",
+    "Hack",
+    "Hack Nerd Font",
+    "MesloLGS Nerd Font",
+    "MesloLGM Nerd Font",
+    "Ubuntu Mono",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Noto Sans Mono",
+    "Source Code Pro",
+    "IBM Plex Mono",
+    "Iosevka",
+    "Roboto Mono",
+    "Adwaita Mono",
+    "FantasqueSansM Nerd Font",
+    "Inconsolata",
+    "Consolas",
+    "Courier New",
+)
+
+FALLBACK_MONO_FONTS = (
+    "Monospace",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Ubuntu Mono",
+    "Noto Sans Mono",
+    "Hack",
+    "Fira Code",
+    "JetBrains Mono",
+    "Cascadia Code",
+)
+
+_FONT_CACHE = {}
+_LIBC = None
+
+
+def trim_memory():
+    """Return freed Python/glibc heap memory back to the OS."""
+    global _LIBC
+    gc.collect()
+    try:
+        if _LIBC is None:
+            _LIBC = ctypes.CDLL("libc.so.6")
+        _LIBC.malloc_trim(0)
+    except Exception:
+        pass
+
+
+def get_available_fonts(monospace_only=True, current_font=None):
+    """Discover installed fonts via PangoCairo with caching and preferred coding fonts first."""
+    cache_key = bool(monospace_only)
+    if cache_key in _FONT_CACHE:
+        ordered = list(_FONT_CACHE[cache_key])
+        if isinstance(current_font, str) and current_font.strip():
+            clean_cur = current_font.strip()
+            if not any(f.casefold() == clean_cur.casefold() for f in ordered):
+                ordered.append(clean_cur)
+        return ordered
+
+    discovered = []
+    try:
+        gi.require_version("PangoCairo", "1.0")
+        from gi.repository import PangoCairo
+
+        font_map = PangoCairo.font_map_get_default()
+        if font_map is not None:
+            for family in font_map.list_families():
+                name = family.get_name()
+                if not name:
+                    continue
+                if monospace_only and not family.is_monospace():
+                    continue
+                discovered.append(name)
+    except Exception:
+        discovered = list(FALLBACK_MONO_FONTS)
+
+    if not discovered:
+        discovered = list(FALLBACK_MONO_FONTS)
+
+    seen = {}
+    for name in discovered:
+        key = name.casefold()
+        if key not in seen:
+            seen[key] = name
+
+    if "monospace" not in seen:
+        seen["monospace"] = "Monospace"
+
+    ordered = []
+    used_keys = set()
+    for pref in PREFERRED_MONO_FONTS:
+        k = pref.casefold()
+        if k in seen and k not in used_keys:
+            ordered.append(seen[k])
+            used_keys.add(k)
+
+    remaining = sorted(
+        (name for k, name in seen.items() if k not in used_keys),
+        key=str.casefold,
+    )
+    ordered.extend(remaining)
+    _FONT_CACHE[cache_key] = tuple(ordered)
+
+    if isinstance(current_font, str) and current_font.strip():
+        clean_cur = current_font.strip()
+        if not any(f.casefold() == clean_cur.casefold() for f in ordered):
+            ordered.append(clean_cur)
+
+    return ordered
 
 
 class SettingsManager(GObject.Object):
@@ -63,6 +187,22 @@ class SettingsManager(GObject.Object):
                 return True, value
             return False, None
 
+        if key in ("text_color", "blur_text_color"):
+            if value is None or value == "":
+                return True, ""
+            if isinstance(value, str):
+                clean = value.strip().upper()
+                if len(clean) == 7 and clean.startswith("#") and all(
+                    c in "0123456789ABCDEF" for c in clean[1:]
+                ):
+                    return True, clean
+            return False, None
+
+        if key == "lock_text_color":
+            if isinstance(value, bool):
+                return True, value
+            return False, None
+
         return True, value
 
     def _validate(self, raw):
@@ -71,7 +211,16 @@ class SettingsManager(GObject.Object):
 
         validated = DEFAULT_SETTINGS.copy()
 
-        for key in ("font", "font_size", "theme", "transparent", "blur_mode"):
+        for key in (
+            "font",
+            "font_size",
+            "theme",
+            "transparent",
+            "blur_mode",
+            "text_color",
+            "blur_text_color",
+            "lock_text_color",
+        ):
             if key in raw:
                 ok, clean_val = self._validate_value(key, raw.get(key))
                 if ok:
@@ -133,8 +282,18 @@ class SettingsManager(GObject.Object):
         if not force and self._data.get(key) == clean_val:
             return False
         self._data[key] = clean_val
+        reset_text_color = False
+        if (
+            key == "theme"
+            and self._data.get("text_color")
+            and not self._data.get("lock_text_color", False)
+        ):
+            self._data["text_color"] = ""
+            reset_text_color = True
         self._atomic_save(self._data)
         self.emit("settings-changed", key, clean_val)
+        if reset_text_color:
+            self.emit("settings-changed", "text_color", "")
         return True
 
     def change_font_size(self, delta):
@@ -144,6 +303,25 @@ class SettingsManager(GObject.Object):
 
     def reset_font_size(self):
         self.set("font_size", DEFAULT_SETTINGS["font_size"])
+
+    def cycle_font(self, fonts=None):
+        current = self.get("font", DEFAULT_SETTINGS["font"])
+        font_list = list(fonts) if fonts else get_available_fonts(
+            monospace_only=True, current_font=current
+        )
+        if not font_list:
+            return current
+        try:
+            index = next(
+                i for i, name in enumerate(font_list)
+                if name.casefold() == current.casefold()
+            )
+            next_index = (index + 1) % len(font_list)
+        except StopIteration:
+            next_index = 0
+        next_font = font_list[next_index]
+        self.set("font", next_font)
+        return next_font
 
     def cycle_theme(self):
         current = self.get("theme", "Alacritty Dark")
