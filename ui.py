@@ -1,17 +1,17 @@
 import os
-import threading
 import time
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gtk, Gdk, GLib, Pango
-from settings import APP_VERSION
+from settings import APP_VERSION, DEFAULT_SETTINGS, get_available_fonts, trim_memory
 from terminal import TuxixiTerminal
 from themes import (
     THEMES,
     THEME_NAMES,
     detect_wallpaper_path,
+    get_effective_fg_hex,
     save_custom_theme,
     delete_custom_theme,
     is_custom_theme,
@@ -26,59 +26,240 @@ def _rgba_to_hex(rgba):
 
 
 class ThemeStudioDialog(Gtk.Window):
-    """GTK 4 Vizual Tema Seçici və Yaradıcı (Ctrl+Shift+P və ya '◈' düyməsi)."""
+    """Minimal GTK 4 Theme & Font Studio (Ctrl+Shift+P or '◈' button)."""
 
     def __init__(self, parent_window, settings_manager):
         super().__init__(
-            title="TUXIXI Theme Studio",
+            title="Appearance",
             transient_for=parent_window,
             modal=False,
-            resizable=False,
-            default_width=380,
+            resizable=True,
+            default_width=420,
+            default_height=480,
         )
+        self.set_size_request(380, 440)
         self.add_css_class("tuxixi-studio")
         self.settings = settings_manager
         self._preview_css = Gtk.CssProvider()
         self._syncing = False
+        self._show_all_fonts = False
+        self._fonts_loaded = False
+        self._font_names = []
+        self._theme_rows = {}
+        self._font_rows = {}
+        self._settings_handler_id = None
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.set_margin_start(16)
-        box.set_margin_end(16)
-        box.set_margin_top(14)
-        box.set_margin_bottom(16)
-        self.set_child(box)
+        header = Gtk.HeaderBar()
+        header.set_show_title_buttons(True)
+        self.set_titlebar(header)
 
-        # 1. Mövcud Temalardan Seçim
-        select_label = Gtk.Label(label="Select Theme", xalign=0)
-        select_label.add_css_class("tuxixi-studio-heading")
-        box.append(select_label)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        root.set_margin_start(14)
+        root.set_margin_end(14)
+        root.set_margin_top(10)
+        root.set_margin_bottom(12)
+        self.set_child(root)
 
-        self.theme_dropdown = Gtk.DropDown.new_from_strings(THEME_NAMES)
-        self.theme_dropdown.connect("notify::selected", self._on_dropdown_changed)
-        box.append(self.theme_dropdown)
+        # 1. Navigation (Themes | Fonts | Custom)
+        seg_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        seg_bar.set_homogeneous(True)
+        seg_bar.add_css_class("tuxixi-seg-bar")
 
-        # 2. Yeni / Fərdi Tema Yaratma
-        create_label = Gtk.Label(label="Create / Edit Custom Theme", xalign=0)
-        create_label.add_css_class("tuxixi-studio-heading")
-        create_label.set_margin_top(4)
-        box.append(create_label)
+        self._seg_buttons = {}
+        for page_id, label in (
+            ("themes", "Themes"),
+            ("fonts", "Fonts"),
+            ("custom", "Custom"),
+        ):
+            btn = Gtk.Button(label=label)
+            btn.add_css_class("tuxixi-seg-btn")
+            btn.connect("clicked", lambda _b, pid=page_id: self._switch_page(pid))
+            seg_bar.append(btn)
+            self._seg_buttons[page_id] = btn
+        root.append(seg_bar)
+
+        # 2. Pages Stack
+        self.studio_stack = Gtk.Stack()
+        self.studio_stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.studio_stack.set_vexpand(True)
+        root.append(self.studio_stack)
+
+        self.studio_stack.add_named(self._build_themes_page(), "themes")
+        self.studio_stack.add_named(self._build_fonts_page(), "fonts")
+        self.studio_stack.add_named(self._build_custom_page(), "custom")
+
+        # 3. Live Preview Box
+        self.preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.preview_box.add_css_class("tuxixi-studio-preview")
+        self.preview_box.get_style_context().add_provider(
+            self._preview_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+        )
+        preview_line = Gtk.Label(label="~ $ echo 'Hello, TUXIXI!' 0123456789", xalign=0)
+        preview_line.set_ellipsize(Pango.EllipsizeMode.END)
+        self.preview_box.append(preview_line)
+        root.append(self.preview_box)
+
+        self.status_lbl = Gtk.Label(label="", xalign=0)
+        self.status_lbl.add_css_class("tuxixi-studio-status")
+        root.append(self.status_lbl)
+
+        # Initial load (fonts are loaded lazily when opening the Fonts tab)
+        self._switch_page("themes")
+        self._load_current_theme()
+
+        self._settings_handler_id = self.settings.connect(
+            "settings-changed", self._on_external_settings_changed
+        )
+        self.connect("close-request", self._on_studio_close_request)
+        self.connect("destroy", self._on_studio_destroy)
+
+    # ------------------------------------------------------------------
+    # Page builders (Themes / Fonts / Custom)
+    # ------------------------------------------------------------------
+    def _build_themes_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+
+        self.theme_search = Gtk.SearchEntry()
+        self.theme_search.set_placeholder_text("Search themes...")
+        self.theme_search.add_css_class("tuxixi-studio-search")
+        self.theme_search.connect("search-changed", self._on_theme_search_changed)
+        page.append(self.theme_search)
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_vexpand(True)
+        scroller.add_css_class("tuxixi-studio-list-frame")
+
+        self.theme_listbox = Gtk.ListBox()
+        self.theme_listbox.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.theme_listbox.set_activate_on_single_click(True)
+        self.theme_listbox.add_css_class("tuxixi-studio-list")
+        self.theme_listbox.set_filter_func(self._filter_theme_row)
+        self.theme_listbox.connect("row-activated", self._on_theme_row_activated)
+        scroller.set_child(self.theme_listbox)
+        page.append(scroller)
+
+        # Text color settings
+        opts_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        opts_box.set_margin_top(2)
+
+        # Active mode text color (Normal mode -> theme override; Blur/Glass -> blur text)
+        fg_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.active_fg_lbl = Gtk.Label(label="Text Color", xalign=0)
+        self.active_fg_lbl.add_css_class("tuxixi-studio-heading")
+        self.active_fg_lbl.set_hexpand(True)
+        self.active_fg_btn = self._make_color_button("#F8FAFC", self._on_active_fg_picked)
+        self.lock_fg_check = Gtk.CheckButton(label="Keep")
+        self.lock_fg_check.set_tooltip_text("Keep this text color for all themes")
+        self.lock_fg_check.connect("toggled", self._on_lock_fg_toggled)
+        fg_reset = Gtk.Button(label="Reset")
+        fg_reset.add_css_class("tuxixi-pill-btn")
+        fg_reset.set_tooltip_text("Reset text color to default")
+        fg_reset.connect("clicked", self._on_active_fg_reset)
+        fg_row.append(self.active_fg_lbl)
+        fg_row.append(self.active_fg_btn)
+        fg_row.append(self.lock_fg_check)
+        fg_row.append(fg_reset)
+        opts_box.append(fg_row)
+
+        page.append(opts_box)
+
+        self._rebuild_theme_list()
+        return page
+
+    def _build_fonts_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.font_search = Gtk.SearchEntry()
+        self.font_search.set_placeholder_text("Search fonts...")
+        self.font_search.set_hexpand(True)
+        self.font_search.add_css_class("tuxixi-studio-search")
+        self.font_search.connect("search-changed", self._on_font_search_changed)
+        top_row.append(self.font_search)
+
+        self.mono_filter_btn = Gtk.Button(label="Mono")
+        self.mono_filter_btn.add_css_class("tuxixi-pill-btn")
+        self.mono_filter_btn.connect("clicked", lambda _b: self._set_font_scope(False))
+        top_row.append(self.mono_filter_btn)
+
+        self.all_filter_btn = Gtk.Button(label="All")
+        self.all_filter_btn.add_css_class("tuxixi-pill-btn")
+        self.all_filter_btn.connect("clicked", lambda _b: self._set_font_scope(True))
+        top_row.append(self.all_filter_btn)
+        page.append(top_row)
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_vexpand(True)
+        scroller.add_css_class("tuxixi-studio-list-frame")
+
+        self.font_listbox = Gtk.ListBox()
+        self.font_listbox.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.font_listbox.set_activate_on_single_click(True)
+        self.font_listbox.add_css_class("tuxixi-studio-list")
+        self.font_listbox.set_filter_func(self._filter_font_row)
+        self.font_listbox.connect("row-activated", self._on_font_row_activated)
+        scroller.set_child(self.font_listbox)
+        page.append(scroller)
+
+        # Font size and reset controls
+        ctrl_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        ctrl_card.set_margin_top(2)
+
+        size_lbl = Gtk.Label(label="Size", xalign=0)
+        size_lbl.add_css_class("tuxixi-studio-heading")
+        size_lbl.set_hexpand(True)
+        ctrl_card.append(size_lbl)
+
+        dec_btn = Gtk.Button(label="−")
+        dec_btn.add_css_class("tuxixi-pill-btn")
+        dec_btn.connect("clicked", lambda _b: self._step_font_size(-1))
+        ctrl_card.append(dec_btn)
+
+        self.font_size_badge = Gtk.Label(
+            label=f"{self.settings.get('font_size', DEFAULT_SETTINGS['font_size'])} pt"
+        )
+        self.font_size_badge.add_css_class("tuxixi-size-badge")
+        ctrl_card.append(self.font_size_badge)
+
+        inc_btn = Gtk.Button(label="+")
+        inc_btn.add_css_class("tuxixi-pill-btn")
+        inc_btn.connect("clicked", lambda _b: self._step_font_size(1))
+        ctrl_card.append(inc_btn)
+
+        self.font_reset_btn = Gtk.Button(label="Reset")
+        self.font_reset_btn.add_css_class("tuxixi-pill-btn")
+        self.font_reset_btn.set_tooltip_text("Reset font to Monospace 11 pt")
+        self.font_reset_btn.connect("clicked", self._on_font_reset_clicked)
+        ctrl_card.append(self.font_reset_btn)
+
+        page.append(ctrl_card)
+        return page
+
+    def _build_custom_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
 
         self.name_entry = Gtk.Entry()
-        self.name_entry.set_placeholder_text("Theme name (e.g. My Neon)")
-        box.append(self.name_entry)
+        self.name_entry.set_placeholder_text("Theme name")
+        self.name_entry.add_css_class("tuxixi-studio-input")
+        page.append(self.name_entry)
 
-        # Rəng Seçicilər (Background & Text)
-        colors_grid = Gtk.Grid(column_spacing=12, row_spacing=8)
+        colors_grid = Gtk.Grid(column_spacing=12, row_spacing=10)
         colors_grid.set_hexpand(True)
 
-        bg_lbl = Gtk.Label(label="Background:", xalign=0)
+        bg_lbl = Gtk.Label(label="Background", xalign=0)
+        bg_lbl.add_css_class("tuxixi-row-title")
         self.bg_hex_lbl = Gtk.Label(label="#1D1F21", xalign=1)
         self.bg_hex_lbl.add_css_class("tuxixi-studio-hex")
+        self.bg_hex_lbl.set_hexpand(True)
         self.bg_btn = self._make_color_button("#1D1F21", self._on_color_picked)
 
-        fg_lbl = Gtk.Label(label="Text Color:", xalign=0)
+        fg_lbl = Gtk.Label(label="Text", xalign=0)
+        fg_lbl.add_css_class("tuxixi-row-title")
         self.fg_hex_lbl = Gtk.Label(label="#C5C8C6", xalign=1)
         self.fg_hex_lbl.add_css_class("tuxixi-studio-hex")
+        self.fg_hex_lbl.set_hexpand(True)
         self.fg_btn = self._make_color_button("#C5C8C6", self._on_color_picked)
 
         colors_grid.attach(bg_lbl, 0, 0, 1, 1)
@@ -88,45 +269,394 @@ class ThemeStudioDialog(Gtk.Window):
         colors_grid.attach(fg_lbl, 0, 1, 1, 1)
         colors_grid.attach(self.fg_hex_lbl, 1, 1, 1, 1)
         colors_grid.attach(self.fg_btn, 2, 1, 1, 1)
+        page.append(colors_grid)
 
-        self.bg_hex_lbl.set_hexpand(True)
-        self.fg_hex_lbl.set_hexpand(True)
-        box.append(colors_grid)
-
-        # 3. Canlı Önizləmə Qutusu
-        self.preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self.preview_box.add_css_class("tuxixi-studio-preview")
-        self.preview_box.get_style_context().add_provider(
-            self._preview_css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
-        )
-        preview_line1 = Gtk.Label(label=f"◆ TUXIXI Terminal v{APP_VERSION}", xalign=0)
-        preview_line2 = Gtk.Label(label="~ ❯ echo 'Hello from custom theme!'", xalign=0)
-        self.preview_box.append(preview_line1)
-        self.preview_box.append(preview_line2)
-        box.append(self.preview_box)
-
-        # 4. Düymələr (Delete / Save & Apply)
         btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         btn_row.set_halign(Gtk.Align.END)
+        btn_row.set_margin_top(6)
 
         self.delete_btn = Gtk.Button(label="Delete")
         self.delete_btn.add_css_class("tuxixi-studio-delete")
         self.delete_btn.connect("clicked", self._on_delete_clicked)
         btn_row.append(self.delete_btn)
 
-        self.save_btn = Gtk.Button(label="Save & Apply")
+        self.save_btn = Gtk.Button(label="Save")
         self.save_btn.add_css_class("tuxixi-studio-save")
         self.save_btn.connect("clicked", self._on_save_clicked)
         btn_row.append(self.save_btn)
 
-        box.append(btn_row)
+        page.append(btn_row)
+        return page
 
-        self.status_lbl = Gtk.Label(label="", xalign=0)
-        self.status_lbl.add_css_class("tuxixi-studio-status")
-        box.append(self.status_lbl)
+    # ------------------------------------------------------------------
+    # Navigation and lifecycle
+    # ------------------------------------------------------------------
+    def _switch_page(self, page_id):
+        if page_id == "fonts" and not self._fonts_loaded:
+            self._fonts_loaded = True
+            self._load_font_controls()
+        self.studio_stack.set_visible_child_name(page_id)
+        for pid, btn in self._seg_buttons.items():
+            if pid == page_id:
+                btn.add_css_class("active")
+            else:
+                btn.remove_css_class("active")
 
-        self._load_current_theme()
+    def _disconnect_settings(self):
+        if self._settings_handler_id is not None:
+            if self.settings.handler_is_connected(self._settings_handler_id):
+                self.settings.disconnect(self._settings_handler_id)
+            self._settings_handler_id = None
 
+    def _release_lists(self):
+        self._clear_listbox(self.font_listbox)
+        self._clear_listbox(self.theme_listbox)
+        self._font_rows.clear()
+        self._theme_rows.clear()
+        self._font_names = []
+
+    def _on_studio_close_request(self, _window):
+        self._disconnect_settings()
+        self._release_lists()
+        return False
+
+    def _on_studio_destroy(self, _widget):
+        self._disconnect_settings()
+        self._release_lists()
+
+    # ------------------------------------------------------------------
+    # Theme list logic
+    # ------------------------------------------------------------------
+    def _clear_listbox(self, listbox):
+        child = listbox.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            listbox.remove(child)
+            child = nxt
+
+    def _rebuild_theme_list(self):
+        self._clear_listbox(self.theme_listbox)
+        self._theme_rows.clear()
+        current = self.settings.get("theme", "Alacritty Dark")
+
+        for name in THEME_NAMES:
+            bg_hex, fg_hex = THEMES.get(name, ("#1D1F21", "#C5C8C6"))
+            row = Gtk.ListBoxRow()
+            row._theme_name = name
+
+            hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            hbox.set_valign(Gtk.Align.CENTER)
+
+            swatch = Gtk.Label()
+            swatch.add_css_class("tuxixi-swatch-pill")
+            swatch.set_markup(
+                f'<span background="{bg_hex}" foreground="{fg_hex}">  Aa  </span>'
+            )
+            hbox.append(swatch)
+
+            name_lbl = Gtk.Label(label=name, xalign=0)
+            name_lbl.add_css_class("tuxixi-row-title")
+            name_lbl.set_hexpand(True)
+            name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            hbox.append(name_lbl)
+
+            if is_custom_theme(name):
+                badge = Gtk.Label(label="Custom")
+                badge.add_css_class("tuxixi-custom-badge")
+                hbox.append(badge)
+
+            check_lbl = Gtk.Label(label="✓" if name == current else "")
+            check_lbl.add_css_class("tuxixi-row-check")
+            hbox.append(check_lbl)
+
+            row._check_lbl = check_lbl
+            row.set_child(hbox)
+            if name == current:
+                row.add_css_class("active-item")
+            self.theme_listbox.append(row)
+            self._theme_rows[name] = row
+
+    def _filter_theme_row(self, row):
+        query = self.theme_search.get_text().strip().casefold()
+        if not query:
+            return True
+        return query in getattr(row, "_theme_name", "").casefold()
+
+    def _on_theme_search_changed(self, _entry):
+        self.theme_listbox.invalidate_filter()
+
+    def _highlight_active_theme(self, theme_name):
+        for name, row in self._theme_rows.items():
+            is_cur = name == theme_name
+            row._check_lbl.set_text("✓" if is_cur else "")
+            if is_cur:
+                row.add_css_class("active-item")
+            else:
+                row.remove_css_class("active-item")
+
+    def _on_theme_row_activated(self, _listbox, row):
+        if self._syncing or row is None:
+            return
+        theme_name = getattr(row, "_theme_name", None)
+        if not theme_name:
+            return
+        self._syncing = True
+        try:
+            self._highlight_active_theme(theme_name)
+            self._sync_inputs_from_theme(theme_name)
+            self.settings.set("theme", theme_name)
+            self.status_lbl.set_text(f"Theme applied: {theme_name}")
+        finally:
+            self._syncing = False
+        self._sync_text_color_controls()
+    # ------------------------------------------------------------------
+    def _set_font_scope(self, show_all):
+        self._show_all_fonts = bool(show_all)
+        if self._show_all_fonts:
+            self.all_filter_btn.add_css_class("active")
+            self.mono_filter_btn.remove_css_class("active")
+        else:
+            self.mono_filter_btn.add_css_class("active")
+            self.all_filter_btn.remove_css_class("active")
+        self._rebuild_font_list()
+
+    def _rebuild_font_list(self, select_font=None):
+        current = select_font or self.settings.get("font", DEFAULT_SETTINGS["font"])
+        mono_count = len(get_available_fonts(monospace_only=True))
+        all_count = len(get_available_fonts(monospace_only=False))
+        self.mono_filter_btn.set_label(f"Mono ({mono_count})")
+        self.all_filter_btn.set_label(f"All ({all_count})")
+
+        self._font_names = get_available_fonts(
+            monospace_only=not self._show_all_fonts,
+            current_font=current,
+        )
+        self._clear_listbox(self.font_listbox)
+        self._font_rows.clear()
+
+        for font_name in self._font_names:
+            row = Gtk.ListBoxRow()
+            row._font_name = font_name
+            is_cur = font_name.casefold() == current.casefold()
+
+            hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            hbox.set_valign(Gtk.Align.CENTER)
+
+            name_lbl = Gtk.Label(label=font_name, xalign=0)
+            name_lbl.add_css_class("tuxixi-row-title")
+            name_lbl.set_hexpand(True)
+            name_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            hbox.append(name_lbl)
+
+            if not self._show_all_fonts:
+                sample_lbl = Gtk.Label(label="Aa Bb 0123", xalign=1)
+                sample_lbl.add_css_class("tuxixi-row-sample")
+                attrs = Pango.AttrList()
+                attrs.insert(Pango.attr_family_new(font_name))
+                sample_lbl.set_attributes(attrs)
+                hbox.append(sample_lbl)
+
+            check_lbl = Gtk.Label(label="✓" if is_cur else "")
+            check_lbl.add_css_class("tuxixi-row-check")
+            hbox.append(check_lbl)
+
+            row._check_lbl = check_lbl
+            row.set_child(hbox)
+            if is_cur:
+                row.add_css_class("active-item")
+            self.font_listbox.append(row)
+            self._font_rows[font_name.casefold()] = row
+
+        self.font_listbox.invalidate_filter()
+
+    def _filter_font_row(self, row):
+        query = self.font_search.get_text().strip().casefold()
+        if not query:
+            return True
+        return query in getattr(row, "_font_name", "").casefold()
+
+    def _on_font_search_changed(self, _entry):
+        self.font_listbox.invalidate_filter()
+
+    def _highlight_active_font(self, font_name):
+        target = str(font_name).casefold()
+        for key, row in self._font_rows.items():
+            is_cur = key == target
+            row._check_lbl.set_text("✓" if is_cur else "")
+            if is_cur:
+                row.add_css_class("active-item")
+            else:
+                row.remove_css_class("active-item")
+
+    def _on_font_row_activated(self, _listbox, row):
+        if self._syncing or row is None:
+            return
+        font_name = getattr(row, "_font_name", None)
+        if not font_name:
+            return
+        self._syncing = True
+        try:
+            self._highlight_active_font(font_name)
+            self.settings.set("font", font_name)
+            self._update_preview(
+                self._get_button_hex(self.bg_btn),
+                self._get_button_hex(self.fg_btn),
+            )
+            self.status_lbl.set_text(f"Font applied: {font_name}")
+        finally:
+            self._syncing = False
+
+    def _load_font_controls(self):
+        current_font = self.settings.get("font", DEFAULT_SETTINGS["font"])
+        current_size = self.settings.get("font_size", DEFAULT_SETTINGS["font_size"])
+        self.font_size_badge.set_text(f"{current_size} pt")
+        mono_fonts = get_available_fonts(monospace_only=True)
+        in_mono = any(f.casefold() == current_font.casefold() for f in mono_fonts)
+        self._set_font_scope(not in_mono)
+
+    def _step_font_size(self, delta):
+        current = self.settings.get("font_size", DEFAULT_SETTINGS["font_size"])
+        new_size = max(6, min(48, int(current) + delta))
+        self._syncing = True
+        try:
+            self.settings.set("font_size", new_size)
+            self.font_size_badge.set_text(f"{new_size} pt")
+            self._update_preview(
+                self._get_button_hex(self.bg_btn),
+                self._get_button_hex(self.fg_btn),
+            )
+            self.status_lbl.set_text(f"Font size: {new_size} pt")
+        finally:
+            self._syncing = False
+
+    def _on_font_reset_clicked(self, _btn):
+        default_font = DEFAULT_SETTINGS["font"]
+        default_size = DEFAULT_SETTINGS["font_size"]
+        self._syncing = True
+        try:
+            self.settings.set("font", default_font)
+            self.settings.set("font_size", default_size)
+            self.font_size_badge.set_text(f"{default_size} pt")
+            self._highlight_active_font(default_font)
+            self._update_preview(
+                self._get_button_hex(self.bg_btn),
+                self._get_button_hex(self.fg_btn),
+            )
+            self.status_lbl.set_text(f"Font reset: {default_font} {default_size} pt")
+        finally:
+            self._syncing = False
+
+    def _on_external_settings_changed(self, _settings, key, value):
+        if self._syncing:
+            return
+        if key == "font":
+            if self._fonts_loaded:
+                if str(value).casefold() in self._font_rows:
+                    self._highlight_active_font(value)
+                else:
+                    self._rebuild_font_list(select_font=value)
+            self._update_preview(
+                self._get_button_hex(self.bg_btn),
+                self._get_button_hex(self.fg_btn),
+            )
+            self.status_lbl.set_text(f"Font applied: {value}")
+        elif key == "font_size":
+            self.font_size_badge.set_text(f"{value} pt")
+            self._update_preview(
+                self._get_button_hex(self.bg_btn),
+                self._get_button_hex(self.fg_btn),
+            )
+            self.status_lbl.set_text(f"Font size: {value} pt")
+        elif key == "theme":
+            self._load_current_theme()
+        elif key in ("text_color", "blur_text_color", "lock_text_color", "blur_mode", "transparent"):
+            self._sync_text_color_controls()
+
+    # ------------------------------------------------------------------
+    # Text color settings
+    # ------------------------------------------------------------------
+    def _is_blur_or_glass_mode(self):
+        return bool(self.settings.get("transparent", False)) or self.settings.get(
+            "blur_mode", "off"
+        ) in ("static", "smoky")
+
+    def _sync_text_color_controls(self):
+        self._syncing = True
+        try:
+            theme_name = self.settings.get("theme", "Alacritty Dark")
+            bg_hex, _theme_fg = THEMES.get(theme_name, ("#1D1F21", "#C5C8C6"))
+            transparent = bool(self.settings.get("transparent", False))
+            blur_mode = self.settings.get("blur_mode", "off")
+            text_color = self.settings.get("text_color", "")
+            blur_text_color = self.settings.get("blur_text_color", "")
+            is_blur = transparent or blur_mode in ("static", "smoky")
+
+            eff_fg = get_effective_fg_hex(
+                theme_name,
+                transparent=transparent,
+                blur_mode=blur_mode,
+                text_color=text_color,
+                blur_text_color=blur_text_color,
+            )
+            self.active_fg_lbl.set_text(
+                "Text Color (Blur / Glass)" if is_blur else "Text Color"
+            )
+            self._set_button_hex(self.active_fg_btn, eff_fg)
+            self.lock_fg_check.set_active(
+                bool(self.settings.get("lock_text_color", False))
+            )
+
+            preview_bg = "#14161D" if is_blur else bg_hex
+            self._update_preview(preview_bg, eff_fg)
+        finally:
+            self._syncing = False
+
+    def _on_lock_fg_toggled(self, check):
+        if self._syncing:
+            return
+        locked = bool(check.get_active())
+        self._syncing = True
+        try:
+            self.settings.set("lock_text_color", locked)
+            if locked and not self.settings.get("text_color", ""):
+                hex_col = self._get_button_hex(self.active_fg_btn)
+                self.settings.set("text_color", hex_col)
+            self.status_lbl.set_text(
+                "Text color kept for all themes" if locked else "Text color follows each theme"
+            )
+        finally:
+            self._syncing = False
+        self._sync_text_color_controls()
+
+    def _on_active_fg_picked(self):
+        if self._syncing:
+            return
+        hex_col = self._get_button_hex(self.active_fg_btn)
+        key = "blur_text_color" if self._is_blur_or_glass_mode() else "text_color"
+        self._syncing = True
+        try:
+            self.settings.set(key, hex_col)
+            self.status_lbl.set_text(f"Text color: {hex_col}")
+        finally:
+            self._syncing = False
+        self._sync_text_color_controls()
+
+    def _on_active_fg_reset(self, _btn):
+        is_blur = self._is_blur_or_glass_mode()
+        key = "blur_text_color" if is_blur else "text_color"
+        self._syncing = True
+        try:
+            self.settings.set(key, "")
+            if not is_blur:
+                self.settings.set("lock_text_color", False)
+            self.status_lbl.set_text("Text color reset to default")
+        finally:
+            self._syncing = False
+        self._sync_text_color_controls()
+
+    # ------------------------------------------------------------------
+    # Color and custom theme logic
+    # ------------------------------------------------------------------
     def _make_color_button(self, initial_hex, callback):
         rgba = Gdk.RGBA()
         rgba.parse(initial_hex)
@@ -152,12 +682,11 @@ class ThemeStudioDialog(Gtk.Window):
         current = self.settings.get("theme", "Alacritty Dark")
         self._syncing = True
         try:
-            idx = THEME_NAMES.index(current)
-        except ValueError:
-            idx = 0
-        self.theme_dropdown.set_selected(idx)
-        self._sync_inputs_from_theme(THEME_NAMES[idx])
-        self._syncing = False
+            self._highlight_active_theme(current)
+            self._sync_inputs_from_theme(current)
+        finally:
+            self._syncing = False
+        self._sync_text_color_controls()
 
     def _sync_inputs_from_theme(self, theme_name):
         bg_hex, fg_hex = THEMES.get(theme_name, ("#1D1F21", "#C5C8C6"))
@@ -171,30 +700,23 @@ class ThemeStudioDialog(Gtk.Window):
     def _update_preview(self, bg_hex, fg_hex):
         self.bg_hex_lbl.set_text(bg_hex)
         self.fg_hex_lbl.set_text(fg_hex)
+        font_family = self.settings.get("font", DEFAULT_SETTINGS["font"])
+        font_size = self.settings.get("font_size", DEFAULT_SETTINGS["font_size"])
+
+        safe_family = font_family.replace("\\", "\\\\").replace('"', '\\"')
+        preview_pt = max(9, min(20, int(font_size)))
         css = (
             f".tuxixi-studio-preview {{"
             f"  background-color: {bg_hex};"
             f"  color: {fg_hex};"
-            f"  border-radius: 6px;"
+            f"  border-radius: 7px;"
             f"  padding: 10px 12px;"
-            f"  font-family: Monospace;"
-            f"  font-size: 12px;"
-            f"  border: 1px solid alpha({fg_hex}, 0.25);"
+            f'  font-family: "{safe_family}", Monospace;'
+            f"  font-size: {preview_pt}pt;"
+            f"  border: 1px solid alpha({fg_hex}, 0.18);"
             f"}}"
         )
         self._preview_css.load_from_string(css)
-
-    def _on_dropdown_changed(self, dropdown, _pspec):
-        if self._syncing:
-            return
-        idx = dropdown.get_selected()
-        if 0 <= idx < len(THEME_NAMES):
-            theme_name = THEME_NAMES[idx]
-            self._syncing = True
-            self._sync_inputs_from_theme(theme_name)
-            self._syncing = False
-            self.settings.set("theme", theme_name)
-            self.status_lbl.set_text(f"Applied: {theme_name}")
 
     def _on_color_picked(self):
         if self._syncing:
@@ -202,17 +724,6 @@ class ThemeStudioDialog(Gtk.Window):
         bg_hex = self._get_button_hex(self.bg_btn)
         fg_hex = self._get_button_hex(self.fg_btn)
         self._update_preview(bg_hex, fg_hex)
-
-    def _refresh_dropdown(self, select_name):
-        self._syncing = True
-        self.theme_dropdown.set_model(Gtk.StringList.new(THEME_NAMES))
-        try:
-            idx = THEME_NAMES.index(select_name)
-        except ValueError:
-            idx = 0
-        self.theme_dropdown.set_selected(idx)
-        self.delete_btn.set_sensitive(is_custom_theme(THEME_NAMES[idx]))
-        self._syncing = False
 
     def _on_save_clicked(self, _btn):
         name = self.name_entry.get_text().strip()
@@ -225,24 +736,31 @@ class ThemeStudioDialog(Gtk.Window):
         fg_hex = self._get_button_hex(self.fg_btn)
 
         if save_custom_theme(name, bg_hex, fg_hex):
-            self._refresh_dropdown(name)
-            self.settings.set("theme", name, force=True)
-            self.status_lbl.set_text(f"Saved & applied: {name}")
+            self._syncing = True
+            try:
+                self.settings.set("theme", name, force=True)
+                self._rebuild_theme_list()
+                self._sync_inputs_from_theme(name)
+                self.status_lbl.set_text(f"Saved & applied: {name}")
+            finally:
+                self._syncing = False
         else:
             self.status_lbl.set_text("Could not save theme.")
 
     def _on_delete_clicked(self, _btn):
-        idx = self.theme_dropdown.get_selected()
-        if not (0 <= idx < len(THEME_NAMES)):
+        name = self.settings.get("theme", "")
+        if not is_custom_theme(name):
             return
-        name = THEME_NAMES[idx]
         if delete_custom_theme(name):
             fallback = "Alacritty Dark"
-            self._refresh_dropdown(fallback)
-            self._sync_inputs_from_theme(fallback)
-            self.settings.set("theme", fallback)
-            self.status_lbl.set_text(f"Deleted custom theme: {name}")
-
+            self._syncing = True
+            try:
+                self.settings.set("theme", fallback)
+                self._rebuild_theme_list()
+                self._sync_inputs_from_theme(fallback)
+                self.status_lbl.set_text(f"Deleted custom theme: {name}")
+            finally:
+                self._syncing = False
 
 class TuxixiTabItem(Gtk.Box):
     def __init__(self, title, on_select, on_close):
@@ -250,6 +768,8 @@ class TuxixiTabItem(Gtk.Box):
         self.add_css_class("tuxixi-tab")
         self._on_select = on_select
         self._on_close = on_close
+        self._last_title = title
+        self._last_tooltip = None
 
         self.label = Gtk.Label(label=title)
         self.label.add_css_class("tuxixi-tab-title")
@@ -283,8 +803,13 @@ class TuxixiTabItem(Gtk.Box):
             self._on_close()
 
     def set_title(self, title, tooltip=None):
-        self.label.set_text(title)
-        self.set_tooltip_text(tooltip or title)
+        tip = tooltip or title
+        if title != self._last_title:
+            self._last_title = title
+            self.label.set_text(title)
+        if tip != self._last_tooltip:
+            self._last_tooltip = tip
+            self.set_tooltip_text(tip)
 
     def _on_enter(self, _controller, _x, _y):
         self.close_btn.set_opacity(1.0)
@@ -318,7 +843,7 @@ class TuxixiTabItem(Gtk.Box):
 
 
 class TuxixiPaneContainer(Gtk.Box):
-    """Hər tab daxilində tək terminal və ya rekursiv Gtk.Paned split ağacını idarə edir."""
+    """Manages a single terminal or a recursive Gtk.Paned split tree inside each tab."""
 
     def __init__(
         self,
@@ -398,7 +923,7 @@ class TuxixiPaneContainer(Gtk.Box):
             self._active_pane.grab_terminal_focus()
 
     def split_pane(self, target_pane=None, direction="horizontal"):
-        """Aktiv (və ya seçilmiş) paneli horizontal (sol/sağ) və ya vertical (yuxarı/aşağı) bölür."""
+        """Split the active (or target) pane horizontally (left/right) or vertically (top/bottom)."""
         target = target_pane or self._active_pane
         if target is None or target not in self._panes:
             return None
@@ -489,7 +1014,7 @@ class TuxixiPaneContainer(Gtk.Box):
         return node if node in self._panes else None
 
     def close_pane(self, target_pane=None):
-        """Paneli bağlayır. Tabda heç bir panel qalmadıqda True qaytarır."""
+        """Close a pane. Returns True when no panes remain in the tab."""
         target = target_pane or self._active_pane
         if target is None or target not in self._panes:
             return False
@@ -548,10 +1073,12 @@ class TuxixiPaneContainer(Gtk.Box):
             self._update_pane_styles()
             if self._on_state_changed:
                 self._on_state_changed(self)
+
+        GLib.idle_add(lambda: (trim_memory(), False)[1])
         return False
 
     def focus_direction(self, direction):
-        """Aktiv paneldən göstərilən istiqamətdəki qonşu panelə fokus keçirir."""
+        """Move focus from the active pane to the neighboring pane in the given direction."""
         if len(self._panes) <= 1 or self._active_pane is None:
             return False
 
@@ -676,6 +1203,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         self._wallpaper_initialized = False
         self._wallpaper_loading = False
         self._last_wallpaper_check = 0.0
+        self._last_win_title = "TUXIXI"
         self.add_css_class("tuxixi-main-window")
 
         self.overlay = Gtk.Overlay()
@@ -720,7 +1248,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         self.add_tab_btn.connect("clicked", self._on_add_tab_clicked)
         self.tabbar.append(self.add_tab_btn)
 
-        # Split Panel düyməsi (◫ — Sol klik: yan-yana, Sağ klik: alt-üst)
+        # Split pane button (◫ — Left-click: side by side, Right-click: top/bottom)
         self.split_btn = Gtk.Button(label="◫")
         self.split_btn.add_css_class("tuxixi-tab-add")
         self.split_btn.set_can_focus(False)
@@ -734,11 +1262,11 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         self.split_btn.add_controller(split_rclick)
         self.tabbar.append(self.split_btn)
 
-        # Vizual Tema Studiyası düyməsi (◈)
+        # Visual Theme & Font Studio button (◈)
         self.theme_studio_btn = Gtk.Button(label="◈")
         self.theme_studio_btn.add_css_class("tuxixi-tab-add")
         self.theme_studio_btn.set_can_focus(False)
-        self.theme_studio_btn.set_tooltip_text("Theme Studio (Ctrl+Shift+P)")
+        self.theme_studio_btn.set_tooltip_text("Theme & Font Studio (Ctrl+Shift+P)")
         self.theme_studio_btn.connect("clicked", lambda _b: self.open_theme_studio())
         self.tabbar.append(self.theme_studio_btn)
 
@@ -774,6 +1302,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
 
     def _on_studio_closed(self, _dialog):
         self._studio_dialog = None
+        GLib.idle_add(lambda: (trim_memory(), False)[1])
         return False
 
     def _on_window_active_changed(self, _window, _pspec):
@@ -805,6 +1334,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
                     sig = None
             GLib.idle_add(self._apply_detected_wallpaper, wp_path, sig)
 
+        import threading
         threading.Thread(target=_worker, daemon=True).start()
 
     def _apply_detected_wallpaper(self, wp_path, sig):
@@ -823,12 +1353,36 @@ class TuxixiWindow(Gtk.ApplicationWindow):
 
         if wp_path:
             self.static_bg_container.remove_css_class("tuxixi-static-blur-fallback")
-            pic = Gtk.Picture.new_for_filename(wp_path)
+            try:
+                gi.require_version("GdkPixbuf", "2.0")
+                from gi.repository import GdkPixbuf
+
+                tiny = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                    wp_path, 160, 90, True
+                )
+                w, h = tiny.get_width(), tiny.get_height()
+                tiny.saturate_and_pixelate(tiny, 1.10, False)
+                dark = GdkPixbuf.Pixbuf.new(
+                    GdkPixbuf.Colorspace.RGB, False, 8, w, h
+                )
+                dark.fill(0x080B10FF)
+                tiny.composite(
+                    dark, 0, 0, w, h, 0, 0, 1.0, 1.0,
+                    GdkPixbuf.InterpType.NEAREST, 158,
+                )
+                blurred = dark.scale_simple(
+                    max(1, w * 4), max(1, h * 4), GdkPixbuf.InterpType.BILINEAR
+                )
+                texture = Gdk.Texture.new_for_pixbuf(blurred)
+                pic = Gtk.Picture.new_for_paintable(texture)
+                del tiny, dark, blurred, texture
+            except Exception:
+                pic = Gtk.Picture.new_for_filename(wp_path)
+
             pic.set_content_fit(Gtk.ContentFit.COVER)
             pic.set_can_shrink(True)
             pic.set_hexpand(True)
             pic.set_vexpand(True)
-            pic.add_css_class("tuxixi-static-blur-pic")
             self.static_bg_container.append(pic)
             self._wallpaper_pic = pic
         else:
@@ -884,6 +1438,9 @@ class TuxixiWindow(Gtk.ApplicationWindow):
             dialog = self._studio_dialog
             self._studio_dialog = None
             dialog.close()
+        if self._wallpaper_pic is not None:
+            self.static_bg_container.remove(self._wallpaper_pic)
+            self._wallpaper_pic = None
         for entry in list(self._tabs):
             entry["item"].detach()
             entry["container"].cleanup()
@@ -905,17 +1462,22 @@ class TuxixiWindow(Gtk.ApplicationWindow):
             self._refresh_static_blur_layer(force=True)
             self.blur_badge.set_text("◆ Blur: Static")
             self.blur_badge.set_visible(True)
-        elif blur_mode == "smoky":
-            self.blur_badge.set_text("◆ Blur: Smoky")
-            self.blur_badge.set_visible(True)
         else:
-            self.blur_badge.set_visible(False)
+            if self._wallpaper_pic is not None:
+                self.static_bg_container.remove(self._wallpaper_pic)
+                self._wallpaper_pic = None
+                self._wallpaper_initialized = False
+                self._current_wallpaper_sig = None
+                GLib.idle_add(lambda: (trim_memory(), False)[1])
+
+            if blur_mode == "smoky":
+                self.blur_badge.set_text("◆ Blur: Smoky")
+                self.blur_badge.set_visible(True)
+            else:
+                self.blur_badge.set_visible(False)
 
     def _get_active_container(self):
-        visible = self.stack.get_visible_child()
-        if isinstance(visible, TuxixiPaneContainer):
-            return visible
-        return None
+        return self.stack.get_visible_child()
 
     def _get_active_terminal(self):
         container = self._get_active_container()
@@ -946,7 +1508,10 @@ class TuxixiWindow(Gtk.ApplicationWindow):
                 display_title = base_title
             entry["item"].set_title(display_title, tooltip=full_raw)
             if container is active_container:
-                self.set_title(f"TUXIXI — {dyn_title}" if dyn_title else "TUXIXI")
+                win_title = f"TUXIXI — {dyn_title}" if dyn_title else "TUXIXI"
+                if win_title != self._last_win_title:
+                    self._last_win_title = win_title
+                    self.set_title(win_title)
 
     def _on_add_tab_clicked(self, _btn):
         active = self._get_active_terminal()
@@ -1061,6 +1626,8 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         if was_active:
             next_index = min(index, len(self._tabs) - 1)
             self.select_tab(self._tabs[next_index]["container"])
+
+        GLib.idle_add(lambda: (trim_memory(), False)[1])
 
     def _on_request_new_tab(self, terminal_view):
         self.add_tab(cwd=terminal_view.get_current_cwd())
