@@ -9,6 +9,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 
 from gi.repository import Vte, GLib, Gio, GObject, Pango, Gdk, Gtk
+from settings import APP_VERSION
 from themes import get_colors, get_palette
 
 MANAGED_BINARIES = ("tuxixi", "ll", "cls")
@@ -108,7 +109,8 @@ class TuxixiTerminal(Gtk.Box):
         self.vte = Vte.Terminal()
         self.vte.set_hexpand(True)
         self.vte.set_vexpand(True)
-        self.vte.set_scrollback_lines(10000)
+        self.vte.set_scrollback_lines(3000)
+        self.vte.set_audible_bell(False)
         self.vte.set_cursor_blink_mode(Vte.CursorBlinkMode.SYSTEM)
         self.vte.set_cursor_shape(Vte.CursorShape.BLOCK)
         self.append(self.vte)
@@ -206,7 +208,13 @@ class TuxixiTerminal(Gtk.Box):
     def _on_settings_changed(self, _settings, key, _value):
         if key in ("font", "font_size"):
             self._apply_font()
-        elif key in ("theme", "transparent", "blur_mode"):
+        elif key in (
+            "theme",
+            "transparent",
+            "blur_mode",
+            "text_color",
+            "blur_text_color",
+        ):
             self._apply_theme()
 
     def _apply_font(self):
@@ -221,10 +229,22 @@ class TuxixiTerminal(Gtk.Box):
         theme_name = self.settings.get("theme", "Alacritty Dark")
         transparent = bool(self.settings.get("transparent", False))
         blur_mode = self.settings.get("blur_mode", "off")
+        text_color = self.settings.get("text_color", "")
+        blur_text_color = self.settings.get("blur_text_color", "")
         is_glass = transparent or blur_mode in ("static", "smoky")
 
-        bg, fg = get_colors(theme_name, transparent=transparent, blur_mode=blur_mode)
-        palette = get_palette(theme_name, transparent=transparent, blur_mode=blur_mode)
+        bg, fg = get_colors(
+            theme_name,
+            transparent=transparent,
+            blur_mode=blur_mode,
+            text_color=text_color,
+            blur_text_color=blur_text_color,
+        )
+        palette = get_palette(
+            theme_name,
+            transparent=transparent,
+            blur_mode=blur_mode,
+        )
 
         if hasattr(self.vte, "set_clear_background"):
             self.vte.set_clear_background(not is_glass)
@@ -322,8 +342,21 @@ class TuxixiTerminal(Gtk.Box):
         argv = self._get_shell_argv(shell)
 
         env = os.environ.copy()
+        for foreign_var in (
+            "KITTY_WINDOW_ID", "KITTY_PID",
+            "KONSOLE_VERSION", "KONSOLE_DBUS_SESSION", "KONSOLE_DBUS_WINDOW",
+            "ALACRITTY_WINDOW_ID", "ALACRITTY_SOCKET", "ALACRITTY_LOG",
+            "GNOME_TERMINAL_SCREEN", "GNOME_TERMINAL_SERVICE",
+            "WEZTERM_EXECUTABLE", "WEZTERM_PANE",
+            "VSCODE_INJECTION", "VSCODE_GIT_IPC_HANDLE",
+            "TILIX_ID", "TERMINATOR_UUID", "FOOT_PID",
+        ):
+            env.pop(foreign_var, None)
         env["TUXIXI_SESSION"] = "1"
         env["TUXIXI_BIN_DIR"] = bin_dir
+        env["TERM_PROGRAM"] = "tuxixi"
+        env["TERM_PROGRAM_VERSION"] = APP_VERSION
+        env.setdefault("COLORTERM", "truecolor")
 
         raw_paths = env.get("PATH", "").split(os.pathsep)
         paths = []
@@ -409,6 +442,9 @@ class TuxixiTerminal(Gtk.Box):
             return True
         if keyval in (Gdk.KEY_T, Gdk.KEY_t):
             self.settings.cycle_theme()
+            return True
+        if keyval in (Gdk.KEY_F, Gdk.KEY_f):
+            self.settings.cycle_font()
             return True
         if keyval in (Gdk.KEY_P, Gdk.KEY_p):
             self.emit("request-theme-studio")
