@@ -480,7 +480,10 @@ class TuxixiApplication(Gtk.Application):
         }
         """
         if self.static_css_provider:
-            self.static_css_provider.load_from_string(static_css)
+            if hasattr(self.static_css_provider, "load_from_string"):
+                self.static_css_provider.load_from_string(static_css)
+            else:
+                self.static_css_provider.load_from_data(static_css.encode("utf-8"))
 
     def _update_global_css(self):
         """Dynamically update only theme, blur, and transparency colors."""
@@ -593,7 +596,10 @@ class TuxixiApplication(Gtk.Application):
         }}
         """
         if self.css_provider:
-            self.css_provider.load_from_string(css)
+            if hasattr(self.css_provider, "load_from_string"):
+                self.css_provider.load_from_string(css)
+            else:
+                self.css_provider.load_from_data(css.encode("utf-8"))
 
 
 if __name__ == "__main__":
