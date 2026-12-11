@@ -90,14 +90,14 @@ jobs:
           cp -a "/usr/lib/python${PY_VER}" "AppDir/usr/lib/python${PY_VER}"
           # Strip heavy unused stdlib dirs (tests, tkinter, idle, pydoc)
           rm -rf "AppDir/usr/lib/python${PY_VER}"/{test,tkinter,turtledemo,idlelib,ensurepip,venv,__pycache__}
-          find "AppDir/usr/lib/python${PY_VER}" -type d -name "__pycache__" -exec rm -rf {} +
+          find "AppDir/usr/lib/python${PY_VER}" -type d -name "__pycache__" -prune -exec rm -rf {} +
 
           mkdir -p "AppDir/usr/lib/python${PY_VER}/site-packages"
           cp -a /usr/lib/python3/dist-packages/gi "AppDir/usr/lib/python${PY_VER}/site-packages/"
           if [ -d /usr/lib/python3/dist-packages/cairo ]; then
             cp -a /usr/lib/python3/dist-packages/cairo "AppDir/usr/lib/python${PY_VER}/site-packages/"
           fi
-          find "AppDir/usr/lib/python${PY_VER}/site-packages" -type d -name "__pycache__" -exec rm -rf {} +
+          find "AppDir/usr/lib/python${PY_VER}/site-packages" -type d -name "__pycache__" -prune -exec rm -rf {} +
 
           # 3. Bundle GObject Introspection typelibs
           for tdir in /usr/lib/x86_64-linux-gnu/girepository-1.0 /usr/lib/girepository-1.0; do
