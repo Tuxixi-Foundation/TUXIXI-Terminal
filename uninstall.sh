@@ -21,6 +21,7 @@ APP_DIR="$HOME/.local/opt/tuxixi"
 BIN_DIR="$HOME/.local/bin"
 USER_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 BASE_ICON_DIR="$USER_DATA_DIR/icons"
+ICON_DIR_SCALABLE="$BASE_ICON_DIR/hicolor/scalable/apps"
 ICON_DIR_512="$BASE_ICON_DIR/hicolor/512x512/apps"
 ICON_DIR_256="$BASE_ICON_DIR/hicolor/256x256/apps"
 DESKTOP_DIR="$USER_DATA_DIR/applications"
@@ -134,8 +135,8 @@ fi
 echo "▸ Removing icons..."
 
 REMOVED_ICON=0
-for dir in "$BASE_ICON_DIR" "$ICON_DIR_512" "$ICON_DIR_256"; do
-    for icon in "tuxixi.png" "tuxixi-512.png" "org.tuxixi.Terminal.png"; do
+for dir in "$BASE_ICON_DIR" "$ICON_DIR_SCALABLE" "$ICON_DIR_512" "$ICON_DIR_256"; do
+    for icon in "tuxixi.svg" "org.tuxixi.Terminal.svg" "tuxixi.png" "tuxixi-512.png" "org.tuxixi.Terminal.png"; do
         if [[ -f "$dir/$icon" || -L "$dir/$icon" ]]; then
             rm -f -- "$dir/$icon"
             REMOVED_ICON=1
