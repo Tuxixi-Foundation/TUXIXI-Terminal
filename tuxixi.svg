@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="TUXIXI Terminal">
+  <defs>
+    <linearGradient id="frameStroke" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#DCE0E7"/>
+      <stop offset="100%" stop-color="#BFC4CE"/>
+    </linearGradient>
+    <linearGradient id="windowBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#11151B"/>
+      <stop offset="100%" stop-color="#0A0D11"/>
+    </linearGradient>
+    <linearGradient id="purplePill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#AE88FA"/>
+      <stop offset="100%" stop-color="#9268E8"/>
+    </linearGradient>
+    <clipPath id="innerClip">
+      <rect x="48" y="88" width="416" height="336" rx="20" ry="20"/>
+    </clipPath>
+  </defs>
+
+  <!-- Terminal window interior -->
+  <g clip-path="url(#innerClip)">
+    <rect x="48" y="88" width="416" height="336" fill="url(#windowBg)"/>
+    <!-- Subtle titlebar tint -->
+    <rect x="48" y="88" width="416" height="66" fill="#151921"/>
+    <!-- Titlebar divider -->
+    <rect x="48" y="152" width="416" height="6" fill="#C9CDD6"/>
+  </g>
+
+  <!-- Outer metallic rounded frame -->
+  <rect x="40" y="80" width="432" height="352" rx="28" ry="28"
+        fill="none" stroke="url(#frameStroke)" stroke-width="16"/>
+
+  <!-- Titlebar pills -->
+  <rect x="74" y="108" width="36" height="24" rx="5" ry="5" fill="url(#purplePill)"/>
+  <rect x="124" y="108" width="36" height="24" rx="5" ry="5" fill="#82858E"/>
+  <rect x="174" y="108" width="36" height="24" rx="5" ry="5" fill="#82858E"/>
+
+  <!-- Prompt chevron (>) -->
+  <path d="M 110 212 L 194 267 L 194 281 L 110 336 L 110 307 L 160 274 L 110 241 Z"
+        fill="#F7F8FA" stroke="#F7F8FA" stroke-width="4" stroke-linejoin="round"/>
+
+  <!-- Prompt underscore (_) -->
+  <rect x="202" y="314" width="98" height="22" rx="3" ry="3" fill="#F7F8FA"/>
+</svg>
