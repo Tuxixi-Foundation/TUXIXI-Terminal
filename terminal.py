@@ -165,7 +165,7 @@ class TuxixiTerminal(Gtk.Box):
         bar.add_css_class("tuxixi-search-bar")
 
         self.search_entry = Gtk.SearchEntry()
-        self.search_entry.set_placeholder_text("Search in terminal...")
+        self.search_entry.props.placeholder_text = "Search in terminal..."
         self.search_entry.set_hexpand(True)
         self.search_entry.add_css_class("tuxixi-studio-search")
         self.search_entry.connect("search-changed", self._on_search_changed)
