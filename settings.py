@@ -11,7 +11,9 @@ gi.require_version("GObject", "2.0")
 from gi.repository import GLib, GObject
 from themes import THEME_NAMES, BLUR_MODES
 
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.2.0"
+
+CURSOR_SHAPES = ("block", "ibeam", "underline")
 
 DEFAULT_SETTINGS = {
     "font": "Monospace",
@@ -22,6 +24,14 @@ DEFAULT_SETTINGS = {
     "text_color": "",  # "" = use theme's own text color
     "blur_text_color": "",  # "" = default white (#F8FAFC)
     "lock_text_color": False,  # True = keep text color across all themes
+    "cursor_shape": "block",  # "block" | "ibeam" | "underline"
+    "cursor_blink": True,  # True = system blink, False = off (0% idle CPU)
+    "padding": 6,  # inner terminal padding in pixels (0..24)
+    "theme_opacity": 1.0,  # normal theme background opacity (0.35..1.00)
+    "opacity": 0.52,  # glass transparency opacity (0.35..1.00)
+    "smoky_opacity": 0.80,  # smoky blur opacity (0.35..1.00)
+    "smoky_darkness": 50,  # smoky background darkness (0=light .. 100=deep dark)
+    "gpu_acceleration": False,  # True = GTK4 GPU (ngl/vulkan), False = Cairo (low RAM)
 }
 
 PREFERRED_MONO_FONTS = (
@@ -159,6 +169,7 @@ class SettingsManager(GObject.Object):
             config_dir = os.path.join(GLib.get_user_config_dir(), "tuxixi")
             config_path = os.path.join(config_dir, "config.json")
         self.config_path = config_path
+        self._save_timer_id = None
         self._data = self._load()
 
     def _validate_value(self, key, value):
@@ -203,6 +214,36 @@ class SettingsManager(GObject.Object):
                 return True, value
             return False, None
 
+        if key == "cursor_shape":
+            if isinstance(value, str) and value in CURSOR_SHAPES:
+                return True, value
+            return False, None
+
+        if key == "cursor_blink":
+            if isinstance(value, bool):
+                return True, value
+            return False, None
+
+        if key == "padding":
+            if isinstance(value, int) and not isinstance(value, bool):
+                return True, max(0, min(24, value))
+            return False, None
+
+        if key in ("theme_opacity", "opacity", "smoky_opacity"):
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return True, round(max(0.35, min(1.0, float(value))), 2)
+            return False, None
+
+        if key == "smoky_darkness":
+            if isinstance(value, int) and not isinstance(value, bool):
+                return True, max(0, min(100, value))
+            return False, None
+
+        if key == "gpu_acceleration":
+            if isinstance(value, bool):
+                return True, value
+            return False, None
+
         return True, value
 
     def _validate(self, raw):
@@ -220,6 +261,14 @@ class SettingsManager(GObject.Object):
             "text_color",
             "blur_text_color",
             "lock_text_color",
+            "cursor_shape",
+            "cursor_blink",
+            "padding",
+            "theme_opacity",
+            "opacity",
+            "smoky_opacity",
+            "smoky_darkness",
+            "gpu_acceleration",
         ):
             if key in raw:
                 ok, clean_val = self._validate_value(key, raw.get(key))
@@ -275,6 +324,23 @@ class SettingsManager(GObject.Object):
     def get(self, key, default=None):
         return self._data.get(key, default)
 
+    def _schedule_save(self):
+        if self._save_timer_id is not None:
+            GLib.source_remove(self._save_timer_id)
+        self._save_timer_id = GLib.timeout_add(150, self._flush_scheduled_save)
+
+    def _flush_scheduled_save(self):
+        self._save_timer_id = None
+        self._atomic_save(self._data)
+        return False
+
+    def flush(self):
+        """Force-write any pending debounced settings to disk immediately."""
+        if self._save_timer_id is not None:
+            GLib.source_remove(self._save_timer_id)
+            self._save_timer_id = None
+            self._atomic_save(self._data)
+
     def set(self, key, value, force=False):
         ok, clean_val = self._validate_value(key, value)
         if not ok:
@@ -290,7 +356,13 @@ class SettingsManager(GObject.Object):
         ):
             self._data["text_color"] = ""
             reset_text_color = True
-        self._atomic_save(self._data)
+        if key in ("theme_opacity", "opacity", "smoky_opacity", "smoky_darkness"):
+            self._schedule_save()
+        else:
+            if self._save_timer_id is not None:
+                GLib.source_remove(self._save_timer_id)
+                self._save_timer_id = None
+            self._atomic_save(self._data)
         self.emit("settings-changed", key, clean_val)
         if reset_text_color:
             self.emit("settings-changed", "text_color", "")
@@ -334,7 +406,10 @@ class SettingsManager(GObject.Object):
 
     def toggle_transparency(self):
         current = bool(self.get("transparent", False))
-        self.set("transparent", not current)
+        new_state = not current
+        if new_state and float(self.get("opacity", DEFAULT_SETTINGS["opacity"])) >= 0.99:
+            self.set("opacity", DEFAULT_SETTINGS["opacity"])
+        self.set("transparent", new_state)
 
     def cycle_blur_mode(self):
         """off -> static -> smoky -> off"""
