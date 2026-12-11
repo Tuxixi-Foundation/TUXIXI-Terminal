@@ -40,7 +40,7 @@ THEME_NAMES = []
 _CUSTOM_THEMES = {}
 BLUR_MODES = ("off", "static", "smoky")
 TRANSLUCENT_ALPHA = 0.52
-SMOKY_ALPHA = 0.79
+SMOKY_ALPHA = 0.80
 
 DEFAULT_DARK_PALETTE = (
     "#1E2028", "#F87171", "#4ADE80", "#FACC15",
@@ -276,6 +276,7 @@ def get_colors(
     blur_mode="off",
     text_color="",
     blur_text_color="",
+    theme_opacity=1.0,
 ):
     bg_hex, _fg_hex = THEMES.get(theme_name, BUILTIN_THEMES["Alacritty Dark"])
     eff_fg_hex = get_effective_fg_hex(
@@ -288,7 +289,7 @@ def get_colors(
     bg = Gdk.RGBA()
     fg = Gdk.RGBA()
 
-    if transparent or blur_mode in ("static", "smoky"):
+    if transparent or blur_mode in ("static", "smoky") or float(theme_opacity) < 0.995:
         bg.parse("#000000")
         bg.alpha = 0.0
     else:
