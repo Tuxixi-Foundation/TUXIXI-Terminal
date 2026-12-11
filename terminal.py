@@ -526,6 +526,33 @@ class TuxixiTerminal(Gtk.Box):
             argv = self._get_shell_argv(shell)
 
         env = os.environ.copy()
+        # Restore pristine host environment when running inside an AppImage
+        if env.pop("TUXIXI_APPIMAGE", None):
+            for var in (
+                "LD_LIBRARY_PATH",
+                "PYTHONHOME",
+                "PYTHONPATH",
+                "GI_TYPELIB_PATH",
+                "GDK_PIXBUF_MODULE_FILE",
+                "GDK_PIXBUF_MODULEDIR",
+                "GSETTINGS_SCHEMA_DIR",
+                "GTK_DATA_PREFIX",
+                "GTK_EXE_PREFIX",
+                "XDG_DATA_DIRS",
+                "PATH",
+            ):
+                orig_key = f"TUXIXI_ORIG_{var}"
+                if orig_key in env:
+                    orig_val = env.pop(orig_key)
+                    if orig_val:
+                        env[var] = orig_val
+                    else:
+                        env.pop(var, None)
+                else:
+                    env.pop(var, None)
+            for ai_var in ("APPIMAGE", "APPDIR", "OWD", "ARGV0"):
+                env.pop(ai_var, None)
+
         for foreign_var in (
             "KITTY_WINDOW_ID", "KITTY_PID",
             "KONSOLE_VERSION", "KONSOLE_DBUS_SESSION", "KONSOLE_DBUS_WINDOW",
