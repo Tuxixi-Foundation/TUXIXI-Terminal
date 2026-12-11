@@ -1,28 +1,66 @@
 # TUXIXI Terminal
 
-A lightweight, customizable Linux terminal emulator built with Python 3, GTK4, and VTE.
+A customizable Linux terminal emulator built with Python 3, GTK4, and VTE.
 
 ![Python](https://img.shields.io/badge/Python-3-3776AB)
 ![GTK4](https://img.shields.io/badge/GTK4-VTE%203.91-007ec6)
 ![Platform](https://img.shields.io/badge/Platform-Linux-4c1)
 ![License](https://img.shields.io/badge/License-GPL--3.0-dfb317)
-![Version](https://img.shields.io/badge/Version-2.1.2-7c3aed)
+![Version](https://img.shields.io/badge/Version-2.2.0-7c3aed)
 
 ## Features
 
 - Works with your real system shell (Bash, Zsh, Fish) with proper terminal identity (`TERM_PROGRAM=tuxixi`, `COLORTERM=truecolor`, native `tuxixi` process name for `fastfetch`)
-- Minimalist top tab bar with dynamic titles, hover close button, and overflow scrolling
+- Minimalist top tab bar with debounced dynamic titles, hover close button, and overflow scrolling
 - Recursive split panes (side-by-side and top/bottom) with keyboard navigation
-- Minimalist Appearance Studio (`Themes`, `Fonts`, `Custom`) with searchable system font picker (`Mono` / `All`), live preview, custom user themes (`~/.config/tuxixi/themes.json`), and 16-color ANSI palettes
+- Inline terminal search (`Ctrl+Shift+S`) with live match highlighting and next/previous navigation
+- Minimalist right-click context menu (`Copy`, `Paste`, `Search`, `New Tab`, `Split Right`, `Split Down`, `Clear`, `Appearance`)
+- Minimalist Appearance Studio (`Themes`, `Fonts`, `Terminal`, `Custom`) with searchable system font picker (`Mono` / `All`), cursor shape & blink controls (`Block` / `Beam` / `Line`), inner padding (`0–24 px`), optional GTK4 GPU acceleration, live preview, custom user themes (`~/.config/tuxixi/themes.json`), and 16-color ANSI palettes
 - Independent text color customization with a `Keep` option across all themes, plus separate text colors for Blur/Glass modes
-- Glass transparency mode and dual Blur modes (pre-blurred Static wallpaper blur & neutral misty Smoky matte)
-- Optimized low-memory GTK4 / VTE footprint with automatic memory trimming and lazy resource loading
+- Independent theme opacity, Glass transparency mode, and dual Blur modes (pre-blurred Static wallpaper blur & customizable Smoky matte with darkness slider)
+- Optimized low-memory GTK4 / VTE footprint with instant startup, automatic memory trimming, and lazy resource loading
+- CLI flags for file managers and scripts (`-d` / `--working-directory` and `-e` / `--command`)
+- Crisp transparent vector SVG icon (`tuxixi.svg`)
 - 19 built-in themes with live multi-window synchronization
-- Manifest-verified transactional updater (`tuxixi update`) with SHA-256 checks and automatic rollback
+- Official package repositories for Arch (`pacman`), Debian/Ubuntu (`apt`), and Fedora (`dnf`), plus manifest-verified transactional updater (`tuxixi update`) with SHA-256 checks and automatic rollback
 - Built-in utilities (`tuxixi`, `ll`, `cls`) isolated to TUXIXI sessions
 - X11 and Wayland support (including Hyprland, Sway, KDE, GNOME, XFCE, LXQt)
 
 ## Installation
+
+### Arch Linux (pacman)
+
+```bash
+sudo tee -a /etc/pacman.conf <<'EOF'
+
+[tuxixi]
+SigLevel = Optional TrustAll
+Server = https://tuxixi-project.github.io/tuxixi-repo/
+EOF
+
+sudo pacman -Sy tuxixi-terminal
+```
+
+### Debian / Ubuntu (apt)
+
+```bash
+echo "deb [trusted=yes] https://tuxixi-project.github.io/tuxixi-repo/apt/ ./" | sudo tee /etc/apt/sources.list.d/tuxixi.list
+sudo apt update && sudo apt install tuxixi-terminal
+```
+
+### Fedora (dnf)
+
+```bash
+sudo tee /etc/yum.repos.d/tuxixi.repo <<'EOF'
+[tuxixi]
+name=TUXIXI Terminal Repository
+baseurl=https://tuxixi-project.github.io/tuxixi-repo/rpm/
+enabled=1
+gpgcheck=0
+EOF
+
+sudo dnf install tuxixi-terminal
+```
 
 ### Quick Install (One-Line)
 
@@ -32,7 +70,7 @@ curl -fsSL https://raw.githubusercontent.com/Tuxixi-Foundation/TUXIXI-Terminal/m
 
 ### Manual / Offline Install
 
-1. Download `tuxixi_terminal_v2.1.2.tar.gz` and `install.sh` from the Releases page into the same folder.
+1. Download `tuxixi_terminal_v2.2.0.tar.gz` and `install.sh` from the Releases page into the same folder.
 2. Open a terminal in that folder and run:
 
 ```bash
@@ -50,13 +88,18 @@ Available inside TUXIXI Terminal:
 - `tuxixi --system` / `tuxixi --sys` – System status
 - `tuxixi --ip` – Network and IP info
 - `tuxixi --version` – Version info
-- `tuxixi update` – Update files and themes (manifest-verified)
+- `tuxixi update` – Update files and themes (manifest-verified; for local installs)
 - `tuxixi update --self` – Update TUXIXI core files
 - `tuxixi update --theme` – Sync themes from repository
 - `tuxixi update --check` – Check for updates without downloading
 - `tuxixi update --ref <tag>` – Update from a specific branch or release tag
 - `ll` – Human-readable directory listing
 - `cls` – Clear terminal
+
+CLI launch flags:
+
+- `tuxixi-terminal -d <dir>` / `--working-directory <dir>` – Open in a specific directory
+- `tuxixi-terminal -e <cmd>` / `--command <cmd>` – Run a command directly
 
 ## Shortcuts
 
@@ -66,7 +109,8 @@ Available inside TUXIXI Terminal:
 - `Ctrl + Shift + Arrows` – Move focus between split panes
 - `Ctrl + Shift + W` – Close pane / tab
 - `Alt + 1..9` / `Ctrl + Tab` – Switch tabs
-- `Ctrl + Shift + P` – Open Appearance Studio (themes, fonts & colors)
+- `Ctrl + Shift + S` – Search in terminal
+- `Ctrl + Shift + P` – Open Appearance Studio (themes, fonts, terminal & custom)
 - `Ctrl + Shift + T` – Change theme
 - `Ctrl + Shift + F` – Cycle terminal font
 - `Ctrl + Shift + O` – Glass mode (transparency)
@@ -77,7 +121,20 @@ Available inside TUXIXI Terminal:
 
 ## Uninstallation
 
-One-line uninstall:
+If installed via package manager:
+
+```bash
+# Arch Linux
+sudo pacman -R tuxixi-terminal
+
+# Debian / Ubuntu
+sudo apt remove tuxixi-terminal
+
+# Fedora
+sudo dnf remove tuxixi-terminal
+```
+
+One-line uninstall (for local installs):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Tuxixi-Foundation/TUXIXI-Terminal/main/uninstall.sh | bash
@@ -95,8 +152,9 @@ Removes TUXIXI files, desktop entries, and icons without touching system package
 ## Links
 
 - Website: https://tuxixi.com.tr
+- Package Repository: https://github.com/Tuxixi-project/tuxixi-repo
 - Email: tuxixi_team@proton.me
 
 ---
 
-**TUXIXI Terminal 2.1.2** — *More freedom. More flexibility. More TUXIXI.*
+**TUXIXI Terminal 2.2.0** — *More freedom. More flexibility. More TUXIXI.*
