@@ -122,7 +122,7 @@ class ThemeStudioDialog(Gtk.Window):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
 
         self.theme_search = Gtk.SearchEntry()
-        self.theme_search.set_placeholder_text("Search themes...")
+        self.theme_search.props.placeholder_text = "Search themes..."
         self.theme_search.add_css_class("tuxixi-studio-search")
         self.theme_search.connect("search-changed", self._on_theme_search_changed)
         page.append(self.theme_search)
@@ -212,7 +212,7 @@ class ThemeStudioDialog(Gtk.Window):
 
         top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.font_search = Gtk.SearchEntry()
-        self.font_search.set_placeholder_text("Search fonts...")
+        self.font_search.props.placeholder_text = "Search fonts..."
         self.font_search.set_hexpand(True)
         self.font_search.add_css_class("tuxixi-studio-search")
         self.font_search.connect("search-changed", self._on_font_search_changed)
@@ -980,7 +980,10 @@ class ThemeStudioDialog(Gtk.Window):
             f"  border: 1px solid alpha({fg_hex}, 0.18);"
             f"}}"
         )
-        self._preview_css.load_from_string(css)
+        if hasattr(self._preview_css, "load_from_string"):
+            self._preview_css.load_from_string(css)
+        else:
+            self._preview_css.load_from_data(css.encode("utf-8"))
 
     def _on_color_picked(self):
         if self._syncing:
