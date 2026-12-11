@@ -1,5 +1,6 @@
 import os
 import pwd
+import re
 import stat
 import sys
 import gi
@@ -13,6 +14,14 @@ from settings import APP_VERSION
 from themes import get_colors, get_palette
 
 MANAGED_BINARIES = ("tuxixi", "ll", "cls")
+PCRE2_CASELESS = 0x00000008
+PCRE2_MULTILINE = 0x00000400
+
+CURSOR_SHAPE_MAP = {
+    "block": Vte.CursorShape.BLOCK,
+    "ibeam": Vte.CursorShape.IBEAM,
+    "underline": Vte.CursorShape.UNDERLINE,
+}
 
 ALT_NUMBER_KEYS = {
     Gdk.KEY_1: 0,
@@ -95,24 +104,31 @@ class TuxixiTerminal(Gtk.Box):
         ),
     }
 
-    def __init__(self, settings_manager, initial_cwd=None):
+    def __init__(self, settings_manager, initial_cwd=None, command_argv=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add_css_class("tuxixi-pane")
         self.settings = settings_manager
         self.initial_cwd = initial_cwd or os.path.expanduser("~")
+        self.command_argv = list(command_argv) if command_argv else None
         self._banner_proc = None
         self._cancellable = Gio.Cancellable()
         self._child_pid = None
         self._closed = False
         self._settings_handler_id = None
+        self._context_menu = None
+        self._copy_menu_btn = None
+
+        # Inline search bar (hidden by default, toggled with Ctrl+Shift+S)
+        self.search_bar = self._build_search_bar()
+        self.search_bar.set_visible(False)
+        self.append(self.search_bar)
 
         self.vte = Vte.Terminal()
         self.vte.set_hexpand(True)
         self.vte.set_vexpand(True)
         self.vte.set_scrollback_lines(3000)
         self.vte.set_audible_bell(False)
-        self.vte.set_cursor_blink_mode(Vte.CursorBlinkMode.SYSTEM)
-        self.vte.set_cursor_shape(Vte.CursorShape.BLOCK)
+        self.vte.search_set_wrap_around(True)
         self.append(self.vte)
 
         key_controller = Gtk.EventControllerKey()
@@ -124,6 +140,11 @@ class TuxixiTerminal(Gtk.Box):
         focus_controller.connect("enter", self._on_focus_enter)
         self.vte.add_controller(focus_controller)
 
+        rclick = Gtk.GestureClick()
+        rclick.set_button(3)
+        rclick.connect("pressed", self._on_right_click)
+        self.vte.add_controller(rclick)
+
         self.vte.connect("child-exited", self._on_child_exited)
         self.vte.connect("window-title-changed", self._on_vte_title_changed)
         self.vte.connect("current-directory-uri-changed", self._on_vte_title_changed)
@@ -134,11 +155,169 @@ class TuxixiTerminal(Gtk.Box):
         self.connect("destroy", self._on_destroy)
 
         self._apply_font()
+        self._apply_cursor()
+        self._apply_padding()
         self._apply_theme()
         self._start_session()
 
+    def _build_search_bar(self):
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        bar.add_css_class("tuxixi-search-bar")
+
+        self.search_entry = Gtk.SearchEntry()
+        self.search_entry.set_placeholder_text("Search in terminal...")
+        self.search_entry.set_hexpand(True)
+        self.search_entry.add_css_class("tuxixi-studio-search")
+        self.search_entry.connect("search-changed", self._on_search_changed)
+        self.search_entry.connect("activate", lambda _e: self.search_prev())
+
+        skey = Gtk.EventControllerKey()
+        skey.connect("key-pressed", self._on_search_key_pressed)
+        self.search_entry.add_controller(skey)
+        bar.append(self.search_entry)
+
+        prev_btn = Gtk.Button(label="↑")
+        prev_btn.add_css_class("tuxixi-pill-btn")
+        prev_btn.set_tooltip_text("Previous match (Enter)")
+        prev_btn.connect("clicked", lambda _b: self.search_prev())
+        bar.append(prev_btn)
+
+        next_btn = Gtk.Button(label="↓")
+        next_btn.add_css_class("tuxixi-pill-btn")
+        next_btn.set_tooltip_text("Next match (Shift+Enter)")
+        next_btn.connect("clicked", lambda _b: self.search_next())
+        bar.append(next_btn)
+
+        close_btn = Gtk.Button(label="×")
+        close_btn.add_css_class("tuxixi-pill-btn")
+        close_btn.set_tooltip_text("Close search (Esc)")
+        close_btn.connect("clicked", lambda _b: self.close_search())
+        bar.append(close_btn)
+
+        return bar
+
+    def toggle_search(self):
+        if self.search_bar.get_visible():
+            self.close_search()
+        else:
+            self.search_bar.set_visible(True)
+            self.search_entry.grab_focus()
+            self.search_entry.select_region(0, -1)
+
+    def close_search(self):
+        self.search_bar.set_visible(False)
+        self.vte.search_set_regex(None, 0)
+        self.vte.grab_focus()
+
+    def _on_search_changed(self, entry):
+        query = entry.get_text()
+        if not query:
+            self.vte.search_set_regex(None, 0)
+            return
+        try:
+            regex = Vte.Regex.new_for_search(
+                re.escape(query), -1, PCRE2_CASELESS | PCRE2_MULTILINE
+            )
+            self.vte.search_set_regex(regex, 0)
+            self.vte.search_find_previous()
+        except GLib.Error:
+            self.vte.search_set_regex(None, 0)
+
+    def search_prev(self):
+        if self.search_entry.get_text():
+            self.vte.search_find_previous()
+
+    def search_next(self):
+        if self.search_entry.get_text():
+            self.vte.search_find_next()
+
+    def _on_search_key_pressed(self, _controller, keyval, _keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            self.close_search()
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and bool(
+            state & Gdk.ModifierType.SHIFT_MASK
+        ):
+            self.search_next()
+            return True
+        return False
+
+    def _ensure_context_menu(self):
+        if self._context_menu is not None:
+            return
+        popover = Gtk.Popover()
+        popover.set_has_arrow(False)
+        popover.set_autohide(True)
+        popover.add_css_class("tuxixi-context-menu")
+        popover.set_parent(self.vte)
+
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+
+        def _add_item(label, callback):
+            btn = Gtk.Button(label=label)
+            btn.add_css_class("tuxixi-menu-item")
+            lbl = btn.get_child()
+            if isinstance(lbl, Gtk.Label):
+                lbl.set_xalign(0.0)
+
+            def _clicked(_b):
+                popover.popdown()
+                callback()
+
+            btn.connect("clicked", _clicked)
+            vbox.append(btn)
+            return btn
+
+        def _add_sep():
+            sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            sep.add_css_class("tuxixi-menu-sep")
+            vbox.append(sep)
+
+        self._copy_menu_btn = _add_item("Copy", self.vte.copy_clipboard)
+        _add_item("Paste", self.vte.paste_clipboard)
+        _add_item("Search", self.toggle_search)
+        _add_sep()
+        _add_item("New Tab", lambda: self.emit("request-new-tab"))
+        _add_item("Split Right", lambda: self.emit("request-split", "horizontal"))
+        _add_item("Split Down", lambda: self.emit("request-split", "vertical"))
+        _add_sep()
+        _add_item("Clear", self._clear_terminal)
+        _add_item("Appearance", lambda: self.emit("request-theme-studio"))
+
+        popover.set_child(vbox)
+        self._context_menu = popover
+
+    def _clear_terminal(self):
+        self.vte.reset(False, True)
+        try:
+            self.vte.feed_child(b"\x0c")
+        except TypeError:
+            self.vte.feed_child("\x0c", 1)
+
+    def _on_right_click(self, gesture, _n_press, x, y):
+        if self._closed:
+            return
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self._ensure_context_menu()
+        if self._copy_menu_btn is not None:
+            self._copy_menu_btn.set_sensitive(self.vte.get_has_selection())
+        rect = Gdk.Rectangle()
+        rect.x = int(x)
+        rect.y = int(y)
+        rect.width = 1
+        rect.height = 1
+        self._context_menu.set_pointing_to(rect)
+        self._context_menu.popup()
+
     def cleanup(self):
         self._closed = True
+        if self._context_menu is not None:
+            try:
+                self._context_menu.unparent()
+            except Exception:
+                pass
+            self._context_menu = None
+            self._copy_menu_btn = None
         if self._cancellable is not None:
             self._cancellable.cancel()
         if self._banner_proc is not None:
@@ -208,12 +387,17 @@ class TuxixiTerminal(Gtk.Box):
     def _on_settings_changed(self, _settings, key, _value):
         if key in ("font", "font_size"):
             self._apply_font()
+        elif key in ("cursor_shape", "cursor_blink"):
+            self._apply_cursor()
+        elif key == "padding":
+            self._apply_padding()
         elif key in (
             "theme",
             "transparent",
             "blur_mode",
             "text_color",
             "blur_text_color",
+            "theme_opacity",
         ):
             self._apply_theme()
 
@@ -225,13 +409,31 @@ class TuxixiTerminal(Gtk.Box):
         description.set_size(size * Pango.SCALE)
         self.vte.set_font(description)
 
+    def _apply_cursor(self):
+        shape_key = self.settings.get("cursor_shape", "block")
+        blink_on = bool(self.settings.get("cursor_blink", True))
+        self.vte.set_cursor_shape(
+            CURSOR_SHAPE_MAP.get(shape_key, Vte.CursorShape.BLOCK)
+        )
+        self.vte.set_cursor_blink_mode(
+            Vte.CursorBlinkMode.SYSTEM if blink_on else Vte.CursorBlinkMode.OFF
+        )
+
+    def _apply_padding(self):
+        pad = int(self.settings.get("padding", 6))
+        self.vte.set_margin_start(pad)
+        self.vte.set_margin_end(pad)
+        self.vte.set_margin_top(pad)
+        self.vte.set_margin_bottom(pad)
+
     def _apply_theme(self):
         theme_name = self.settings.get("theme", "Alacritty Dark")
         transparent = bool(self.settings.get("transparent", False))
         blur_mode = self.settings.get("blur_mode", "off")
         text_color = self.settings.get("text_color", "")
         blur_text_color = self.settings.get("blur_text_color", "")
-        is_glass = transparent or blur_mode in ("static", "smoky")
+        theme_opacity = float(self.settings.get("theme_opacity", 1.0))
+        is_translucent = transparent or blur_mode in ("static", "smoky") or theme_opacity < 0.995
 
         bg, fg = get_colors(
             theme_name,
@@ -239,6 +441,7 @@ class TuxixiTerminal(Gtk.Box):
             blur_mode=blur_mode,
             text_color=text_color,
             blur_text_color=blur_text_color,
+            theme_opacity=theme_opacity,
         )
         palette = get_palette(
             theme_name,
@@ -247,7 +450,7 @@ class TuxixiTerminal(Gtk.Box):
         )
 
         if hasattr(self.vte, "set_clear_background"):
-            self.vte.set_clear_background(not is_glass)
+            self.vte.set_clear_background(not is_translucent)
 
         if hasattr(self.vte, "set_colors"):
             self.vte.set_colors(fg, bg, palette)
@@ -302,44 +505,25 @@ class TuxixiTerminal(Gtk.Box):
         bin_dir = os.path.join(project_dir, "bin")
         self._check_managed_binaries(bin_dir)
 
-        tuxixi_bin = os.path.join(bin_dir, "tuxixi")
-        if not (os.path.isfile(tuxixi_bin) and os.access(tuxixi_bin, os.X_OK)):
-            self._spawn_shell_pty(bin_dir)
-            return
-
-        try:
-            self._banner_proc = Gio.Subprocess.new(
-                [tuxixi_bin, "--welcome"],
-                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE,
+        if not self.command_argv:
+            banner = (
+                f"\033[1m\033[38;2;192;132;252m◆ TUXIXI Terminal\033[0m "
+                f"\033[38;2;148;163;184mv{APP_VERSION}\033[0m "
+                f"\033[38;2;148;163;184m— Type\033[0m "
+                f"\033[38;2;163;230;53mtuxixi --help\033[0m "
+                f"\033[38;2;148;163;184mto view available commands and shortcuts.\033[0m\r\n\r\n"
             )
-            self._banner_proc.communicate_utf8_async(
-                None, self._cancellable, self._on_banner_ready, bin_dir
-            )
-        except GLib.Error:
-            self._banner_proc = None
-            self._spawn_shell_pty(bin_dir)
-
-    def _on_banner_ready(self, proc, result, bin_dir):
-        if self._closed:
-            self._banner_proc = None
-            return
-        try:
-            ok, stdout, _ = proc.communicate_utf8_finish(result)
-            if ok and stdout and not self._closed:
-                formatted = stdout.replace("\n", "\r\n").encode("utf-8")
-                self.vte.feed(formatted)
-        except GLib.Error:
-            pass
-        finally:
-            self._banner_proc = None
-            if not self._closed:
-                self._spawn_shell_pty(bin_dir)
+            self.vte.feed(banner.encode("utf-8"))
+        self._spawn_shell_pty(bin_dir)
 
     def _spawn_shell_pty(self, bin_dir):
         if self._closed:
             return
-        shell = self._get_default_shell()
-        argv = self._get_shell_argv(shell)
+        if self.command_argv:
+            argv = list(self.command_argv)
+        else:
+            shell = self._get_default_shell()
+            argv = self._get_shell_argv(shell)
 
         env = os.environ.copy()
         for foreign_var in (
@@ -430,6 +614,9 @@ class TuxixiTerminal(Gtk.Box):
             return True
         if keyval in (Gdk.KEY_V, Gdk.KEY_v):
             self.vte.paste_clipboard()
+            return True
+        if keyval in (Gdk.KEY_S, Gdk.KEY_s):
+            self.toggle_search()
             return True
         if keyval in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
             self.settings.change_font_size(1)
