@@ -60,7 +60,7 @@ class ThemeStudioDialog(Gtk.Window):
         root.set_margin_bottom(12)
         self.set_child(root)
 
-        # 1. Navigation (Themes | Fonts | Custom)
+        # 1. Navigation (Themes | Fonts | Terminal | Custom)
         seg_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         seg_bar.set_homogeneous(True)
         seg_bar.add_css_class("tuxixi-seg-bar")
@@ -69,6 +69,7 @@ class ThemeStudioDialog(Gtk.Window):
         for page_id, label in (
             ("themes", "Themes"),
             ("fonts", "Fonts"),
+            ("terminal", "Terminal"),
             ("custom", "Custom"),
         ):
             btn = Gtk.Button(label=label)
@@ -86,6 +87,7 @@ class ThemeStudioDialog(Gtk.Window):
 
         self.studio_stack.add_named(self._build_themes_page(), "themes")
         self.studio_stack.add_named(self._build_fonts_page(), "fonts")
+        self.studio_stack.add_named(self._build_terminal_page(), "terminal")
         self.studio_stack.add_named(self._build_custom_page(), "custom")
 
         # 3. Live Preview Box
@@ -162,6 +164,44 @@ class ThemeStudioDialog(Gtk.Window):
         fg_row.append(fg_reset)
         opts_box.append(fg_row)
 
+        # Opacity slider (hidden in Static Blur where wallpaper covers background)
+        self.opacity_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        op_lbl = Gtk.Label(label="Opacity", xalign=0)
+        op_lbl.add_css_class("tuxixi-studio-heading")
+        self.opacity_row.append(op_lbl)
+
+        self.opacity_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 35, 100, 1
+        )
+        self.opacity_scale.set_draw_value(False)
+        self.opacity_scale.set_hexpand(True)
+        self.opacity_scale.connect("value-changed", self._on_opacity_changed)
+        self.opacity_row.append(self.opacity_scale)
+
+        self.opacity_val_lbl = Gtk.Label(label="100%", xalign=1)
+        self.opacity_val_lbl.add_css_class("tuxixi-size-badge")
+        self.opacity_row.append(self.opacity_val_lbl)
+        opts_box.append(self.opacity_row)
+
+        # Smoky darkness slider (visible only in Smoky blur mode)
+        self.smoky_dark_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sd_lbl = Gtk.Label(label="Smoky Dark", xalign=0)
+        sd_lbl.add_css_class("tuxixi-studio-heading")
+        self.smoky_dark_row.append(sd_lbl)
+
+        self.smoky_dark_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 0, 100, 1
+        )
+        self.smoky_dark_scale.set_draw_value(False)
+        self.smoky_dark_scale.set_hexpand(True)
+        self.smoky_dark_scale.connect("value-changed", self._on_smoky_darkness_changed)
+        self.smoky_dark_row.append(self.smoky_dark_scale)
+
+        self.smoky_dark_lbl = Gtk.Label(label="50%", xalign=1)
+        self.smoky_dark_lbl.add_css_class("tuxixi-size-badge")
+        self.smoky_dark_row.append(self.smoky_dark_lbl)
+        opts_box.append(self.smoky_dark_row)
+
         page.append(opts_box)
 
         self._rebuild_theme_list()
@@ -235,6 +275,95 @@ class ThemeStudioDialog(Gtk.Window):
         ctrl_card.append(self.font_reset_btn)
 
         page.append(ctrl_card)
+        return page
+
+    def _make_setting_row(self, title, subtitle=None):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        row.add_css_class("tuxixi-setting-row")
+        row.set_valign(Gtk.Align.CENTER)
+
+        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        text_box.set_hexpand(True)
+        text_box.set_valign(Gtk.Align.CENTER)
+
+        title_lbl = Gtk.Label(label=title, xalign=0)
+        title_lbl.add_css_class("tuxixi-row-title")
+        text_box.append(title_lbl)
+
+        if subtitle:
+            sub_lbl = Gtk.Label(label=subtitle, xalign=0)
+            sub_lbl.add_css_class("tuxixi-setting-sub")
+            text_box.append(sub_lbl)
+
+        row.append(text_box)
+        return row
+
+    def _build_terminal_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        page.set_margin_top(2)
+
+        # 1. Cursor style
+        cursor_row = self._make_setting_row("Cursor Style", "Shape inside terminal")
+        cursor_btns_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        cursor_btns_box.set_valign(Gtk.Align.CENTER)
+        self._cursor_btns = {}
+        for shape_id, shape_lbl in (
+            ("block", "Block"),
+            ("ibeam", "Beam"),
+            ("underline", "Line"),
+        ):
+            btn = Gtk.Button(label=shape_lbl)
+            btn.add_css_class("tuxixi-pill-btn")
+            btn.connect("clicked", lambda _b, sid=shape_id: self._on_cursor_shape_clicked(sid))
+            cursor_btns_box.append(btn)
+            self._cursor_btns[shape_id] = btn
+        cursor_row.append(cursor_btns_box)
+        page.append(cursor_row)
+
+        # 2. Cursor blink
+        blink_row = self._make_setting_row("Cursor Blink", "Off reduces idle CPU usage")
+        self.cursor_blink_switch = Gtk.Switch()
+        self.cursor_blink_switch.set_valign(Gtk.Align.CENTER)
+        self.cursor_blink_switch.connect("notify::active", self._on_cursor_blink_toggled)
+        blink_row.append(self.cursor_blink_switch)
+        page.append(blink_row)
+
+        # 3. Inner padding
+        pad_row = self._make_setting_row("Inner Padding", "Space around terminal content")
+        pad_ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        pad_ctrl.set_valign(Gtk.Align.CENTER)
+
+        pad_dec = Gtk.Button(label="−")
+        pad_dec.add_css_class("tuxixi-pill-btn")
+        pad_dec.connect("clicked", lambda _b: self._step_padding(-2))
+        pad_ctrl.append(pad_dec)
+
+        self.padding_badge = Gtk.Label(
+            label=f"{self.settings.get('padding', DEFAULT_SETTINGS['padding'])} px"
+        )
+        self.padding_badge.add_css_class("tuxixi-size-badge")
+        pad_ctrl.append(self.padding_badge)
+
+        pad_inc = Gtk.Button(label="+")
+        pad_inc.add_css_class("tuxixi-pill-btn")
+        pad_inc.connect("clicked", lambda _b: self._step_padding(2))
+        pad_ctrl.append(pad_inc)
+
+        pad_row.append(pad_ctrl)
+        page.append(pad_row)
+
+        # 4. GPU acceleration
+        gpu_row = self._make_setting_row(
+            "GPU Acceleration", "GTK4 hardware rendering (restart required)"
+        )
+        self.gpu_switch = Gtk.Switch()
+        self.gpu_switch.set_valign(Gtk.Align.CENTER)
+        self.gpu_switch.connect("notify::active", self._on_gpu_toggled)
+        gpu_row.append(self.gpu_switch)
+        page.append(gpu_row)
+
+        self._sync_cursor_controls()
+        self._sync_extra_controls()
         return page
 
     def _build_custom_page(self):
@@ -569,8 +698,127 @@ class ThemeStudioDialog(Gtk.Window):
             self.status_lbl.set_text(f"Font size: {value} pt")
         elif key == "theme":
             self._load_current_theme()
-        elif key in ("text_color", "blur_text_color", "lock_text_color", "blur_mode", "transparent"):
+        elif key in (
+            "text_color",
+            "blur_text_color",
+            "lock_text_color",
+            "blur_mode",
+            "transparent",
+            "theme_opacity",
+            "opacity",
+            "smoky_opacity",
+            "smoky_darkness",
+        ):
             self._sync_text_color_controls()
+        elif key in ("cursor_shape", "cursor_blink"):
+            self._sync_cursor_controls()
+        elif key in ("padding", "gpu_acceleration"):
+            self._sync_extra_controls()
+
+    def _sync_extra_controls(self):
+        self._syncing = True
+        try:
+            pad = int(self.settings.get("padding", DEFAULT_SETTINGS["padding"]))
+            gpu = bool(self.settings.get("gpu_acceleration", False))
+            self.padding_badge.set_text(f"{pad} px")
+            self.gpu_switch.set_active(gpu)
+        finally:
+            self._syncing = False
+
+    def _step_padding(self, delta):
+        current = int(self.settings.get("padding", DEFAULT_SETTINGS["padding"]))
+        new_pad = max(0, min(24, current + delta))
+        self._syncing = True
+        try:
+            self.settings.set("padding", new_pad)
+            self.padding_badge.set_text(f"{new_pad} px")
+            self.status_lbl.set_text(f"Padding: {new_pad} px")
+        finally:
+            self._syncing = False
+
+    def _on_gpu_toggled(self, switch, _pspec=None):
+        if self._syncing:
+            return
+        enabled = bool(switch.get_active())
+        self._syncing = True
+        try:
+            self.settings.set("gpu_acceleration", enabled)
+            self.status_lbl.set_text(
+                "GPU acceleration enabled (restart TUXIXI to apply)"
+                if enabled
+                else "Low-RAM Cairo mode enabled (restart TUXIXI to apply)"
+            )
+        finally:
+            self._syncing = False
+
+    def _on_opacity_changed(self, scale):
+        if self._syncing:
+            return
+        pct = int(round(scale.get_value()))
+        val = round(max(0.35, min(1.0, pct / 100.0)), 2)
+        self._syncing = True
+        try:
+            self.opacity_val_lbl.set_text(f"{pct}%")
+            blur_mode = self.settings.get("blur_mode", "off")
+            transparent = bool(self.settings.get("transparent", False))
+            if blur_mode == "smoky":
+                self.settings.set("smoky_opacity", val)
+            elif transparent:
+                self.settings.set("opacity", val)
+            else:
+                self.settings.set("theme_opacity", val)
+            self.status_lbl.set_text(f"Opacity: {pct}%")
+        finally:
+            self._syncing = False
+
+    def _on_smoky_darkness_changed(self, scale):
+        if self._syncing:
+            return
+        darkness = int(round(scale.get_value()))
+        self._syncing = True
+        try:
+            self.smoky_dark_lbl.set_text(f"{darkness}%")
+            self.settings.set("smoky_darkness", darkness)
+            self.status_lbl.set_text(f"Smoky darkness: {darkness}%")
+        finally:
+            self._syncing = False
+
+    def _sync_cursor_controls(self):
+        self._syncing = True
+        try:
+            shape = self.settings.get("cursor_shape", "block")
+            blink = bool(self.settings.get("cursor_blink", True))
+            for sid, btn in self._cursor_btns.items():
+                if sid == shape:
+                    btn.add_css_class("active")
+                else:
+                    btn.remove_css_class("active")
+            self.cursor_blink_switch.set_active(blink)
+        finally:
+            self._syncing = False
+
+    def _on_cursor_shape_clicked(self, shape_id):
+        if self._syncing:
+            return
+        self._syncing = True
+        try:
+            self.settings.set("cursor_shape", shape_id)
+            self.status_lbl.set_text(f"Cursor shape: {shape_id}")
+        finally:
+            self._syncing = False
+        self._sync_cursor_controls()
+
+    def _on_cursor_blink_toggled(self, switch, _pspec=None):
+        if self._syncing:
+            return
+        blink = bool(switch.get_active())
+        self._syncing = True
+        try:
+            self.settings.set("cursor_blink", blink)
+            self.status_lbl.set_text("Cursor blink: on" if blink else "Cursor blink: off")
+        finally:
+            self._syncing = False
+        self._sync_cursor_controls()
 
     # ------------------------------------------------------------------
     # Text color settings
@@ -605,6 +853,22 @@ class ThemeStudioDialog(Gtk.Window):
             self.lock_fg_check.set_active(
                 bool(self.settings.get("lock_text_color", False))
             )
+
+            self.opacity_row.set_visible(blur_mode != "static")
+            if blur_mode == "smoky":
+                pct = int(round(float(self.settings.get("smoky_opacity", DEFAULT_SETTINGS["smoky_opacity"])) * 100))
+            elif transparent:
+                pct = int(round(float(self.settings.get("opacity", DEFAULT_SETTINGS["opacity"])) * 100))
+            else:
+                pct = int(round(float(self.settings.get("theme_opacity", DEFAULT_SETTINGS["theme_opacity"])) * 100))
+            self.opacity_scale.set_value(pct)
+            self.opacity_val_lbl.set_text(f"{pct}%")
+
+            is_smoky = blur_mode == "smoky"
+            self.smoky_dark_row.set_visible(is_smoky)
+            darkness = int(self.settings.get("smoky_darkness", DEFAULT_SETTINGS["smoky_darkness"]))
+            self.smoky_dark_scale.set_value(darkness)
+            self.smoky_dark_lbl.set_text(f"{darkness}%")
 
             preview_bg = "#14161D" if is_blur else bg_hex
             self._update_preview(preview_bg, eff_fg)
@@ -849,6 +1113,7 @@ class TuxixiPaneContainer(Gtk.Box):
         self,
         settings_manager,
         initial_cwd=None,
+        command_argv=None,
         on_terminal_created=None,
         on_state_changed=None,
         on_empty=None,
@@ -862,14 +1127,16 @@ class TuxixiPaneContainer(Gtk.Box):
         self._on_state_changed = on_state_changed
         self._on_empty = on_empty
         self._terminal_factory = terminal_factory or (
-            lambda mgr, cwd: TuxixiTerminal(settings_manager=mgr, initial_cwd=cwd)
+            lambda mgr, cwd, cmd=None: TuxixiTerminal(
+                settings_manager=mgr, initial_cwd=cwd, command_argv=cmd
+            )
         )
 
         self._panes = []
         self._active_pane = None
         self._root_widget = None
 
-        first_pane = self._create_pane(cwd=initial_cwd)
+        first_pane = self._create_pane(cwd=initial_cwd, command_argv=command_argv)
         self._root_widget = first_pane
         self.append(first_pane)
         self.set_active_pane(first_pane, grab_focus=False)
@@ -886,8 +1153,11 @@ class TuxixiPaneContainer(Gtk.Box):
     def pane_count(self):
         return len(self._panes)
 
-    def _create_pane(self, cwd=None):
-        pane = self._terminal_factory(self.settings, cwd)
+    def _create_pane(self, cwd=None, command_argv=None):
+        if command_argv is not None:
+            pane = self._terminal_factory(self.settings, cwd, command_argv)
+        else:
+            pane = self._terminal_factory(self.settings, cwd)
         pane.set_hexpand(True)
         pane.set_vexpand(True)
         self._panes.append(pane)
@@ -1184,7 +1454,7 @@ class TuxixiPaneContainer(Gtk.Box):
 
 
 class TuxixiWindow(Gtk.ApplicationWindow):
-    def __init__(self, app, settings_manager, cwd=None):
+    def __init__(self, app, settings_manager, cwd=None, command_argv=None):
         super().__init__(
             application=app,
             title="TUXIXI",
@@ -1204,6 +1474,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         self._wallpaper_loading = False
         self._last_wallpaper_check = 0.0
         self._last_win_title = "TUXIXI"
+        self._title_debounce_id = None
         self.add_css_class("tuxixi-main-window")
 
         self.overlay = Gtk.Overlay()
@@ -1289,7 +1560,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         self.connect("notify::is-active", self._on_window_active_changed)
         self.connect("close-request", self._on_close_request)
 
-        self.add_tab(cwd=cwd)
+        self.add_tab(cwd=cwd, command_argv=command_argv)
         self._apply_blur_state()
 
     def open_theme_studio(self):
@@ -1434,6 +1705,9 @@ class TuxixiWindow(Gtk.ApplicationWindow):
 
     def _on_close_request(self, _window):
         self._is_closed = True
+        if self._title_debounce_id is not None:
+            GLib.source_remove(self._title_debounce_id)
+            self._title_debounce_id = None
         if self._studio_dialog is not None:
             dialog = self._studio_dialog
             self._studio_dialog = None
@@ -1542,7 +1816,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         terminal_view.connect("title-changed", self._on_terminal_title_changed)
         terminal_view.connect("session-closed", self._on_session_closed)
 
-    def add_tab(self, cwd=None):
+    def add_tab(self, cwd=None, command_argv=None):
         self._uid_seq += 1
         page_name = f"tab-{self._uid_seq}"
         tab_number = len(self._tabs) + 1
@@ -1550,6 +1824,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         pane_container = TuxixiPaneContainer(
             settings_manager=self.settings,
             initial_cwd=cwd,
+            command_argv=command_argv,
             on_terminal_created=self._wire_terminal_signals,
             on_state_changed=lambda _c: self._refresh_tab_titles(),
             on_empty=self.close_tab,
@@ -1655,8 +1930,19 @@ class TuxixiWindow(Gtk.ApplicationWindow):
     def _on_request_theme_studio(self, _terminal_view):
         self.open_theme_studio()
 
+    def _schedule_refresh_tab_titles(self):
+        if self._is_closed or self._title_debounce_id is not None:
+            return
+        self._title_debounce_id = GLib.timeout_add(80, self._on_title_debounce_fire)
+
+    def _on_title_debounce_fire(self):
+        self._title_debounce_id = None
+        if not self._is_closed:
+            self._refresh_tab_titles()
+        return False
+
     def _on_terminal_title_changed(self, _terminal_view, _title):
-        self._refresh_tab_titles()
+        self._schedule_refresh_tab_titles()
 
     def _on_session_closed(self, terminal_view, _status):
         container = self._find_container_for_terminal(terminal_view)
