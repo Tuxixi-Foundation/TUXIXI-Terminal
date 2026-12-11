@@ -68,8 +68,8 @@
     {
       "path": "themes.py",
       "group": "theme",
-      "sha256": "e6c3edda4866cc4b6a17989c9b0e9a77be95be63e10ee7e5b3920d20fb7bdbc2",
-      "size": 22482,
+      "sha256": "388dd70543c18854007df345cdb635a00c6caf1d1c2bf42048d7dd2257d7c65b",
+      "size": 22537,
       "executable": false
     }
   ]
