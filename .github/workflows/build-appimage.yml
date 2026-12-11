@@ -96,12 +96,12 @@ jobs:
           rm -rf "AppDir/usr/lib/python${PY_VER}"/{test,tkinter,turtledemo,idlelib,ensurepip,venv,__pycache__}
           find "AppDir/usr/lib/python${PY_VER}" -type d -name "__pycache__" -prune -exec rm -rf {} +
 
-          mkdir -p "AppDir/usr/lib/python${PY_VER}/site-packages"
-          cp -a /usr/lib/python3/dist-packages/gi "AppDir/usr/lib/python${PY_VER}/site-packages/"
+          mkdir -p "AppDir/usr/lib/python3/dist-packages"
+          cp -a /usr/lib/python3/dist-packages/gi "AppDir/usr/lib/python3/dist-packages/"
           if [ -d /usr/lib/python3/dist-packages/cairo ]; then
-            cp -a /usr/lib/python3/dist-packages/cairo "AppDir/usr/lib/python${PY_VER}/site-packages/"
+            cp -a /usr/lib/python3/dist-packages/cairo "AppDir/usr/lib/python3/dist-packages/"
           fi
-          find "AppDir/usr/lib/python${PY_VER}/site-packages" -type d -name "__pycache__" -prune -exec rm -rf {} +
+          find "AppDir/usr/lib/python3/dist-packages" -type d -name "__pycache__" -prune -exec rm -rf {} +
 
           # 3. Bundle GObject Introspection typelibs
           for tdir in /usr/lib/x86_64-linux-gnu/girepository-1.0 /usr/lib/girepository-1.0; do
@@ -206,10 +206,17 @@ jobs:
           print(f"Bundled {len(os.listdir(dest_dir))} entries in {dest_dir}")
           PY
 
-          # 7. Icon & desktop entry
+          # 7. Icon, .DirIcon (256x256 PNG for appimagetool) & desktop entry
           cp -f tuxixi.svg AppDir/tuxixi.svg
           cp -f tuxixi.svg AppDir/usr/share/icons/hicolor/scalable/apps/tuxixi.svg
           cp -f tuxixi.svg AppDir/usr/share/icons/hicolor/scalable/apps/org.tuxixi.Terminal.svg
+          python3 -c '
+          import gi
+          gi.require_version("GdkPixbuf", "2.0")
+          from gi.repository import GdkPixbuf
+          pb = GdkPixbuf.Pixbuf.new_from_file_at_size("tuxixi.svg", 256, 256)
+          pb.savev("AppDir/.DirIcon", "png", [], [])
+          '
 
           cat > AppDir/org.tuxixi.Terminal.desktop <<EOF
           [Desktop Entry]
@@ -248,7 +255,7 @@ jobs:
 
           export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           export PYTHONHOME="$HERE/usr"
-          export PYTHONPATH="$HERE/usr/lib/tuxixi"
+          export PYTHONPATH="$HERE/usr/lib/tuxixi:$HERE/usr/lib/python3/dist-packages"
           export GI_TYPELIB_PATH="$HERE/usr/lib/girepository-1.0"
           export GSETTINGS_SCHEMA_DIR="$HERE/usr/share/glib-2.0/schemas"
           export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
@@ -291,7 +298,7 @@ jobs:
           SQ="test-extract/squashfs-root"
           LD_LIBRARY_PATH="$SQ/usr/lib" \
           PYTHONHOME="$SQ/usr" \
-          PYTHONPATH="$SQ/usr/lib/tuxixi" \
+          PYTHONPATH="$SQ/usr/lib/tuxixi:$SQ/usr/lib/python3/dist-packages" \
           GI_TYPELIB_PATH="$SQ/usr/lib/girepository-1.0" \
           GSETTINGS_SCHEMA_DIR="$SQ/usr/share/glib-2.0/schemas" \
           "$SQ/usr/bin/python3" -c '
