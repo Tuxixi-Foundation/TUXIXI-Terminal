@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-APP_VERSION = "2.1.2"
+APP_VERSION = "2.2.0"
 MANIFEST_SCHEMA = 1
 MANIFEST_FILENAME = "manifest.json"
 
@@ -45,7 +45,7 @@ DEFAULT_MANIFEST_SPECS = (
     ("bin/tuxixi", "self", True),
     ("bin/ll", "self", True),
     ("bin/cls", "self", True),
-    ("tuxixi-512.png", "self", False),
+    ("tuxixi.svg", "self", False),
     ("themes.py", "theme", False),
 )
 
@@ -619,6 +619,17 @@ def run_update(
             f"({up_to_date_count} checked, v{manifest['version']}).{RESET}\n"
         )
         return 0
+
+    if not os.access(root_dir, os.W_OK):
+        print()
+        print(
+            f"  {AMBER}⚠ TUXIXI is installed as a system package ({root_dir}).{RESET}\n"
+            f"  {SLATE}Please update it using your system package manager:{RESET}\n"
+            f"    {LIME}Arch / CachyOS :{RESET} sudo pacman -Syu\n"
+            f"    {LIME}Debian / Ubuntu:{RESET} sudo apt update && sudo apt upgrade\n"
+            f"    {LIME}Fedora         :{RESET} sudo dnf upgrade\n"
+        )
+        return 1
 
     stage_dir = None
     backup_dir = None
