@@ -74,6 +74,7 @@ jobs:
                    AppDir/usr/lib/tuxixi/bin \
                    AppDir/usr/lib/girepository-1.0 \
                    AppDir/usr/lib/gdk-pixbuf-2.0/loaders \
+                   AppDir/usr/lib/gio/modules \
                    AppDir/usr/share/applications \
                    AppDir/usr/share/glib-2.0/schemas \
                    AppDir/usr/share/icons/hicolor/scalable/apps \
@@ -118,7 +119,10 @@ jobs:
             chmod 755 AppDir/usr/bin/gdk-pixbuf-query-loaders
           fi
 
-          # 5. Bundle compiled GLib schemas
+          # 5. Bundle compiled GLib schemas & GIO modules (prevents host GLib mismatches)
+          if [ -d /usr/lib/x86_64-linux-gnu/gio/modules ]; then
+            cp -a /usr/lib/x86_64-linux-gnu/gio/modules/*.so AppDir/usr/lib/gio/modules/ 2>/dev/null || true
+          fi
           if [ -d /usr/share/glib-2.0/schemas ]; then
             glib-compile-schemas /usr/share/glib-2.0/schemas
             cp -a /usr/share/glib-2.0/schemas/gschemas.compiled AppDir/usr/share/glib-2.0/schemas/
@@ -248,6 +252,9 @@ jobs:
           export TUXIXI_ORIG_GDK_PIXBUF_MODULE_FILE="${GDK_PIXBUF_MODULE_FILE:-}"
           export TUXIXI_ORIG_GDK_PIXBUF_MODULEDIR="${GDK_PIXBUF_MODULEDIR:-}"
           export TUXIXI_ORIG_GSETTINGS_SCHEMA_DIR="${GSETTINGS_SCHEMA_DIR:-}"
+          export TUXIXI_ORIG_GIO_MODULE_DIR="${GIO_MODULE_DIR:-}"
+          export TUXIXI_ORIG_GIO_EXTRA_MODULES="${GIO_EXTRA_MODULES:-}"
+          export TUXIXI_ORIG_GTK_MODULES="${GTK_MODULES:-}"
           export TUXIXI_ORIG_GTK_DATA_PREFIX="${GTK_DATA_PREFIX:-}"
           export TUXIXI_ORIG_GTK_EXE_PREFIX="${GTK_EXE_PREFIX:-}"
           export TUXIXI_ORIG_XDG_DATA_DIRS="${XDG_DATA_DIRS:-}"
@@ -258,6 +265,9 @@ jobs:
           export PYTHONPATH="$HERE/usr/lib/tuxixi:$HERE/usr/lib/python3/dist-packages"
           export GI_TYPELIB_PATH="$HERE/usr/lib/girepository-1.0"
           export GSETTINGS_SCHEMA_DIR="$HERE/usr/share/glib-2.0/schemas"
+          export GIO_MODULE_DIR="$HERE/usr/lib/gio/modules"
+          export GIO_EXTRA_MODULES=""
+          export GTK_MODULES=""
           export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
           export GDK_PIXBUF_MODULEDIR="$HERE/usr/lib/gdk-pixbuf-2.0/loaders"
 
