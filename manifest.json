@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2.1.2",
+  "version": "2.2.0",
   "files": [
     {
       "path": "main.py",
@@ -33,15 +33,15 @@
     {
       "path": "updater.py",
       "group": "self",
-      "sha256": "a0c50556f542cab94d6bd362f6bf95d95648ce4da3416ca42553313525c21794",
-      "size": 24052,
+      "sha256": "5c4b08644ac4bc75f06084e21f12b2a5ec4bafc5b7b617f59111aa6bde16c1b0",
+      "size": 24547,
       "executable": false
     },
     {
       "path": "bin/tuxixi",
       "group": "self",
-      "sha256": "5d2409834d82b861a5c7df9cde10865116158779095f80e4da50ed5ca26fdb98",
-      "size": 8689,
+      "sha256": "48640379c393d1a5bb6d53d6153ed4690dbb0b47688f059d4cc3be380660d44f",
+      "size": 8800,
       "executable": true
     },
     {
@@ -59,10 +59,10 @@
       "executable": true
     },
     {
-      "path": "tuxixi-512.png",
+      "path": "tuxixi.svg",
       "group": "self",
-      "sha256": "4e2fe206160aa94e762dd10a9eb7f55c580c4ab37b2a92b2b3da3ffd3136be60",
-      "size": 94144,
+      "sha256": "68a3a3b189f8d3cff354db4c18f91207b0974f92936ffe5e65dee18a22992c78",
+      "size": 1951,
       "executable": false
     },
     {
