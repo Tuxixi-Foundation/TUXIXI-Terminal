@@ -442,11 +442,6 @@ class TuxixiApplication(Gtk.Application):
             color: #71717A;
             min-height: 14px;
         }
-        .tuxixi-search-bar {
-            background-color: #18181B;
-            border-bottom: 1px solid alpha(#FFFFFF, 0.08);
-            padding: 5px 8px;
-        }
         popover.tuxixi-context-menu > contents {
             background-color: #18181B;
             border: 1px solid alpha(#FFFFFF, 0.10);
@@ -603,5 +598,23 @@ class TuxixiApplication(Gtk.Application):
 
 
 if __name__ == "__main__":
+    cli_args = sys.argv[1:]
+    has_exec_flag = "-e" in cli_args or "--command" in cli_args
+    if not has_exec_flag and any(a in ("-v", "--version") for a in cli_args):
+        from settings import APP_VERSION
+        print(f"TUXIXI Terminal v{APP_VERSION}")
+        sys.exit(0)
+    if not has_exec_flag and any(a in ("-h", "--help") for a in cli_args):
+        from settings import APP_VERSION
+        print(
+            f"TUXIXI Terminal v{APP_VERSION}\n\n"
+            "Usage: tuxixi-terminal [OPTIONS]\n\n"
+            "Options:\n"
+            "  -d, --working-directory DIR  Open terminal in DIR\n"
+            "  -e, --command CMD [ARGS...]  Execute command directly\n"
+            "  -v, --version                Print version and exit\n"
+            "  -h, --help                   Show this help and exit"
+        )
+        sys.exit(0)
     app = TuxixiApplication()
     sys.exit(app.run(sys.argv))
