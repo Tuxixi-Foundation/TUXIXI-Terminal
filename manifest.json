@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2.2.0",
+  "version": "2.2.1",
   "files": [
     {
       "path": "main.py",
@@ -33,8 +33,8 @@
     {
       "path": "updater.py",
       "group": "self",
-      "sha256": "5c4b08644ac4bc75f06084e21f12b2a5ec4bafc5b7b617f59111aa6bde16c1b0",
-      "size": 24547,
+      "sha256": "019283d03571ef3acd408cc784867a0d5f4f6beb08e05c83007fc8668c96076c",
+      "size": 24473,
       "executable": false
     },
     {
@@ -42,20 +42,6 @@
       "group": "self",
       "sha256": "48640379c393d1a5bb6d53d6153ed4690dbb0b47688f059d4cc3be380660d44f",
       "size": 8800,
-      "executable": true
-    },
-    {
-      "path": "bin/ll",
-      "group": "self",
-      "sha256": "47208f8d6947be7acc890c005e4eabca600bec37c2ebb0f748efad45cf164958",
-      "size": 67,
-      "executable": true
-    },
-    {
-      "path": "bin/cls",
-      "group": "self",
-      "sha256": "d1e06d04eac118b5f3195cf8e6cb3002988fd35d6d504c7a23acede6c968d70c",
-      "size": 114,
       "executable": true
     },
     {
