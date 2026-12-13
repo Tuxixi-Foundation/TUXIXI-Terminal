@@ -6,24 +6,23 @@ A customizable Linux terminal emulator built with Python 3, GTK4, and VTE.
 ![GTK4](https://img.shields.io/badge/GTK4-VTE%203.91-007ec6)
 ![Platform](https://img.shields.io/badge/Platform-Linux-4c1)
 ![License](https://img.shields.io/badge/License-GPL--3.0-dfb317)
-![Version](https://img.shields.io/badge/Version-2.2.0-7c3aed)
+![Version](https://img.shields.io/badge/Version-2.2.1-7c3aed)
 
 ## Features
 
 - Works with your real system shell (Bash, Zsh, Fish) with proper terminal identity (`TERM_PROGRAM=tuxixi`, `COLORTERM=truecolor`, native `tuxixi` process name for `fastfetch`)
 - Minimalist top tab bar with debounced dynamic titles, hover close button, and overflow scrolling
 - Recursive split panes (side-by-side and top/bottom) with keyboard navigation
-- Inline terminal search (`Ctrl+Shift+S`) with live match highlighting and next/previous navigation
-- Minimalist right-click context menu (`Copy`, `Paste`, `Search`, `New Tab`, `Split Right`, `Split Down`, `Clear`, `Appearance`)
+- Minimalist right-click context menu (`Copy`, `Paste`, `New Tab`, `Split Right`, `Split Down`, `Clear`, `Appearance`)
 - Minimalist Appearance Studio (`Themes`, `Fonts`, `Terminal`, `Custom`) with searchable system font picker (`Mono` / `All`), cursor shape & blink controls (`Block` / `Beam` / `Line`), inner padding (`0–24 px`), optional GTK4 GPU acceleration, live preview, custom user themes (`~/.config/tuxixi/themes.json`), and 16-color ANSI palettes
 - Independent text color customization with a `Keep` option across all themes, plus separate text colors for Blur/Glass modes
 - Independent theme opacity, Glass transparency mode, and dual Blur modes (pre-blurred Static wallpaper blur & customizable Smoky matte with darkness slider)
 - Optimized low-memory GTK4 / VTE footprint with instant startup, automatic memory trimming, and lazy resource loading
-- CLI flags for file managers and scripts (`-d` / `--working-directory` and `-e` / `--command`)
+- CLI flags for file managers and scripts (`-d` / `--working-directory`, `-e` / `--command`, `-v` / `--version`, `-h` / `--help`)
 - Crisp transparent vector SVG icon (`tuxixi.svg`)
 - 19 built-in themes with live multi-window synchronization
-- Official package repositories for Arch (`pacman`), Debian/Ubuntu (`apt`), and Fedora (`dnf`), plus manifest-verified transactional updater (`tuxixi update`) with SHA-256 checks and automatic rollback
-- Built-in utilities (`tuxixi`, `ll`, `cls`) isolated to TUXIXI sessions
+- Official GPG-signed package repositories for Arch (`pacman`), Debian/Ubuntu (`apt`), and Fedora (`dnf`), plus manifest-verified transactional updater (`tuxixi update`) with SHA-256 checks and automatic rollback
+- Built-in `tuxixi` CLI utility isolated to TUXIXI sessions
 - X11 and Wayland support (including Hyprland, Sway, KDE, GNOME, XFCE, LXQt)
 
 ## Installation
@@ -31,10 +30,13 @@ A customizable Linux terminal emulator built with Python 3, GTK4, and VTE.
 ### Arch Linux (pacman)
 
 ```bash
+curl -fsSL https://tuxixi-project.github.io/tuxixi-repo/tuxixi.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 6837F2E5B5B8A494F8BD6432ED66FD53AD903375
+
 sudo tee -a /etc/pacman.conf <<'EOF'
 
 [tuxixi]
-SigLevel = Optional TrustAll
+SigLevel = Required DatabaseRequired
 Server = https://tuxixi-project.github.io/tuxixi-repo/
 EOF
 
@@ -44,7 +46,9 @@ sudo pacman -Sy tuxixi-terminal
 ### Debian / Ubuntu (apt)
 
 ```bash
-echo "deb [trusted=yes] https://tuxixi-project.github.io/tuxixi-repo/apt/ ./" | sudo tee /etc/apt/sources.list.d/tuxixi.list
+sudo mkdir -p /usr/share/keyrings
+curl -fsSL https://tuxixi-project.github.io/tuxixi-repo/tuxixi.gpg | sudo tee /usr/share/keyrings/tuxixi.gpg > /dev/null
+echo "deb [signed-by=/usr/share/keyrings/tuxixi.gpg] https://tuxixi-project.github.io/tuxixi-repo/apt/ ./" | sudo tee /etc/apt/sources.list.d/tuxixi.list
 sudo apt update && sudo apt install tuxixi-terminal
 ```
 
@@ -56,7 +60,9 @@ sudo tee /etc/yum.repos.d/tuxixi.repo <<'EOF'
 name=TUXIXI Terminal Repository
 baseurl=https://tuxixi-project.github.io/tuxixi-repo/rpm/
 enabled=1
-gpgcheck=0
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://tuxixi-project.github.io/tuxixi-repo/tuxixi.asc
 EOF
 
 sudo dnf install tuxixi-terminal
@@ -70,7 +76,7 @@ curl -fsSL https://raw.githubusercontent.com/Tuxixi-Foundation/TUXIXI-Terminal/m
 
 ### Manual / Offline Install
 
-1. Download `tuxixi_terminal_v2.2.0.tar.gz` and `install.sh` from the Releases page into the same folder.
+1. Download `tuxixi_terminal_v2.2.1.tar.gz` and `install.sh` from the Releases page into the same folder.
 2. Open a terminal in that folder and run:
 
 ```bash
@@ -93,13 +99,13 @@ Available inside TUXIXI Terminal:
 - `tuxixi update --theme` – Sync themes from repository
 - `tuxixi update --check` – Check for updates without downloading
 - `tuxixi update --ref <tag>` – Update from a specific branch or release tag
-- `ll` – Human-readable directory listing
-- `cls` – Clear terminal
 
 CLI launch flags:
 
 - `tuxixi-terminal -d <dir>` / `--working-directory <dir>` – Open in a specific directory
 - `tuxixi-terminal -e <cmd>` / `--command <cmd>` – Run a command directly
+- `tuxixi-terminal -v` / `--version` – Print version and exit
+- `tuxixi-terminal -h` / `--help` – Show help and exit
 
 ## Shortcuts
 
@@ -109,14 +115,13 @@ CLI launch flags:
 - `Ctrl + Shift + Arrows` – Move focus between split panes
 - `Ctrl + Shift + W` – Close pane / tab
 - `Alt + 1..9` / `Ctrl + Tab` – Switch tabs
-- `Ctrl + Shift + S` – Search in terminal
 - `Ctrl + Shift + P` – Open Appearance Studio (themes, fonts, terminal & custom)
 - `Ctrl + Shift + T` – Change theme
 - `Ctrl + Shift + F` – Cycle terminal font
 - `Ctrl + Shift + O` – Glass mode (transparency)
 - `Ctrl + Shift + B` – Blur mode (Static / Smoky / Off)
 - `Ctrl + Shift + N` – New window
-- `Ctrl + Shift + +` / `-` / `0` – Increase / decrease / reset font size
+- `Ctrl + Shift + +` / `-` / `0` (or `Ctrl + +` / `-` / `0`) – Increase / decrease / reset font size
 - `Ctrl + Shift + C` / `V` – Copy / Paste
 
 ## Uninstallation
@@ -157,4 +162,4 @@ Removes TUXIXI files, desktop entries, and icons without touching system package
 
 ---
 
-**TUXIXI Terminal 2.2.0** — *More freedom. More flexibility. More TUXIXI.*
+**TUXIXI Terminal 2.2.1** — *More freedom. More flexibility. More TUXIXI.*
