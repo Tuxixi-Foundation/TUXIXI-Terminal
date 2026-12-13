@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 MANIFEST_SCHEMA = 1
 MANIFEST_FILENAME = "manifest.json"
 
@@ -32,7 +32,7 @@ REF_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 VALID_GROUPS = ("self", "theme")
 
-CLI_FILES = {"tuxixi", "ll", "cls"}
+CLI_FILES = {"tuxixi"}
 
 # Default files included when running --generate-manifest
 # (repo-relative POSIX path, group, executable)
@@ -43,8 +43,6 @@ DEFAULT_MANIFEST_SPECS = (
     ("settings.py", "self", False),
     ("updater.py", "self", False),
     ("bin/tuxixi", "self", True),
-    ("bin/ll", "self", True),
-    ("bin/cls", "self", True),
     ("tuxixi.svg", "self", False),
     ("themes.py", "theme", False),
 )
