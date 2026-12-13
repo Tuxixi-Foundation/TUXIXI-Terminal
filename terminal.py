@@ -1,6 +1,5 @@
 import os
 import pwd
-import re
 import stat
 import sys
 import gi
@@ -13,9 +12,7 @@ from gi.repository import Vte, GLib, Gio, GObject, Pango, Gdk, Gtk
 from settings import APP_VERSION
 from themes import get_colors, get_palette
 
-MANAGED_BINARIES = ("tuxixi", "ll", "cls")
-PCRE2_CASELESS = 0x00000008
-PCRE2_MULTILINE = 0x00000400
+MANAGED_BINARIES = ("tuxixi",)
 
 CURSOR_SHAPE_MAP = {
     "block": Vte.CursorShape.BLOCK,
@@ -118,17 +115,11 @@ class TuxixiTerminal(Gtk.Box):
         self._context_menu = None
         self._copy_menu_btn = None
 
-        # Inline search bar (hidden by default, toggled with Ctrl+Shift+S)
-        self.search_bar = self._build_search_bar()
-        self.search_bar.set_visible(False)
-        self.append(self.search_bar)
-
         self.vte = Vte.Terminal()
         self.vte.set_hexpand(True)
         self.vte.set_vexpand(True)
         self.vte.set_scrollback_lines(3000)
         self.vte.set_audible_bell(False)
-        self.vte.search_set_wrap_around(True)
         self.append(self.vte)
 
         key_controller = Gtk.EventControllerKey()
@@ -159,88 +150,6 @@ class TuxixiTerminal(Gtk.Box):
         self._apply_padding()
         self._apply_theme()
         self._start_session()
-
-    def _build_search_bar(self):
-        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        bar.add_css_class("tuxixi-search-bar")
-
-        self.search_entry = Gtk.SearchEntry()
-        self.search_entry.props.placeholder_text = "Search in terminal..."
-        self.search_entry.set_hexpand(True)
-        self.search_entry.add_css_class("tuxixi-studio-search")
-        self.search_entry.connect("search-changed", self._on_search_changed)
-        self.search_entry.connect("activate", lambda _e: self.search_prev())
-
-        skey = Gtk.EventControllerKey()
-        skey.connect("key-pressed", self._on_search_key_pressed)
-        self.search_entry.add_controller(skey)
-        bar.append(self.search_entry)
-
-        prev_btn = Gtk.Button(label="↑")
-        prev_btn.add_css_class("tuxixi-pill-btn")
-        prev_btn.set_tooltip_text("Previous match (Enter)")
-        prev_btn.connect("clicked", lambda _b: self.search_prev())
-        bar.append(prev_btn)
-
-        next_btn = Gtk.Button(label="↓")
-        next_btn.add_css_class("tuxixi-pill-btn")
-        next_btn.set_tooltip_text("Next match (Shift+Enter)")
-        next_btn.connect("clicked", lambda _b: self.search_next())
-        bar.append(next_btn)
-
-        close_btn = Gtk.Button(label="×")
-        close_btn.add_css_class("tuxixi-pill-btn")
-        close_btn.set_tooltip_text("Close search (Esc)")
-        close_btn.connect("clicked", lambda _b: self.close_search())
-        bar.append(close_btn)
-
-        return bar
-
-    def toggle_search(self):
-        if self.search_bar.get_visible():
-            self.close_search()
-        else:
-            self.search_bar.set_visible(True)
-            self.search_entry.grab_focus()
-            self.search_entry.select_region(0, -1)
-
-    def close_search(self):
-        self.search_bar.set_visible(False)
-        self.vte.search_set_regex(None, 0)
-        self.vte.grab_focus()
-
-    def _on_search_changed(self, entry):
-        query = entry.get_text()
-        if not query:
-            self.vte.search_set_regex(None, 0)
-            return
-        try:
-            regex = Vte.Regex.new_for_search(
-                re.escape(query), -1, PCRE2_CASELESS | PCRE2_MULTILINE
-            )
-            self.vte.search_set_regex(regex, 0)
-            self.vte.search_find_previous()
-        except GLib.Error:
-            self.vte.search_set_regex(None, 0)
-
-    def search_prev(self):
-        if self.search_entry.get_text():
-            self.vte.search_find_previous()
-
-    def search_next(self):
-        if self.search_entry.get_text():
-            self.vte.search_find_next()
-
-    def _on_search_key_pressed(self, _controller, keyval, _keycode, state):
-        if keyval == Gdk.KEY_Escape:
-            self.close_search()
-            return True
-        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and bool(
-            state & Gdk.ModifierType.SHIFT_MASK
-        ):
-            self.search_next()
-            return True
-        return False
 
     def _ensure_context_menu(self):
         if self._context_menu is not None:
@@ -275,7 +184,6 @@ class TuxixiTerminal(Gtk.Box):
 
         self._copy_menu_btn = _add_item("Copy", self.vte.copy_clipboard)
         _add_item("Paste", self.vte.paste_clipboard)
-        _add_item("Search", self.toggle_search)
         _add_sep()
         _add_item("New Tab", lambda: self.emit("request-new-tab"))
         _add_item("Split Right", lambda: self.emit("request-split", "horizontal"))
@@ -636,6 +544,16 @@ class TuxixiTerminal(Gtk.Box):
             self.emit("request-switch-tab", -1)
             return True
 
+        if not shift and keyval in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
+            self.settings.change_font_size(1)
+            return True
+        if not shift and keyval in (Gdk.KEY_minus, Gdk.KEY_KP_Subtract):
+            self.settings.change_font_size(-1)
+            return True
+        if not shift and keyval in (Gdk.KEY_0, Gdk.KEY_KP_0):
+            self.settings.reset_font_size()
+            return True
+
         if not shift:
             return False
 
@@ -645,17 +563,17 @@ class TuxixiTerminal(Gtk.Box):
         if keyval in (Gdk.KEY_V, Gdk.KEY_v):
             self.vte.paste_clipboard()
             return True
-        if keyval in (Gdk.KEY_S, Gdk.KEY_s):
-            self.toggle_search()
+        # Hardware keycode 19 is the '0' key (Shift+0 yields '=' on TR/AZ layouts)
+        if keyval in (Gdk.KEY_0, Gdk.KEY_parenright, Gdk.KEY_KP_0) or (
+            keyval == Gdk.KEY_equal and _keycode == 19
+        ):
+            self.settings.reset_font_size()
             return True
         if keyval in (Gdk.KEY_plus, Gdk.KEY_equal, Gdk.KEY_KP_Add):
             self.settings.change_font_size(1)
             return True
         if keyval in (Gdk.KEY_minus, Gdk.KEY_underscore, Gdk.KEY_KP_Subtract):
             self.settings.change_font_size(-1)
-            return True
-        if keyval in (Gdk.KEY_0, Gdk.KEY_parenright, Gdk.KEY_KP_0):
-            self.settings.reset_font_size()
             return True
         if keyval in (Gdk.KEY_T, Gdk.KEY_t):
             self.settings.cycle_theme()
