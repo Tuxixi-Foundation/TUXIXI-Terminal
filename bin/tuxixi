@@ -1,5 +1,5 @@
 #!/bin/sh
-VERSION="2.2.0"
+VERSION="2.2.1"
 
 # TUXIXI Color Palette
 RESET='\033[0m'
@@ -37,14 +37,9 @@ show_help() {
     printf "  %btuxixi update --check%b  %bCheck updates via manifest without downloading%b\n" "${LIME}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %btuxixi update --ref X%b  %bUpdate from a specific branch or release tag%b\n\n" "${LIME}" "${RESET}" "${SLATE}" "${RESET}"
 
-    printf "%bUTILITIES%b\n" "${BOLD}${CYAN}" "${RESET}"
-    printf "  %bll%b                     %bList directory contents%b\n" "${LIME}" "${RESET}" "${SLATE}" "${RESET}"
-    printf "  %bcls%b                    %bClear terminal%b\n\n" "${LIME}" "${RESET}" "${SLATE}" "${RESET}"
-
     printf "%bKEYBOARD SHORTCUTS%b\n" "${BOLD}${CYAN}" "${RESET}"
     printf "  %bCtrl+Shift+C%b           %bCopy%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %bCtrl+Shift+V%b           %bPaste cleanly%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
-    printf "  %bCtrl+Shift+S%b           %bSearch in terminal%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %bCtrl+Shift+Enter%b       %bNew tab%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %bCtrl+Shift+D%b           %bSplit pane right (side by side)%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %bCtrl+Shift+E%b           %bSplit pane down (top / bottom)%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
