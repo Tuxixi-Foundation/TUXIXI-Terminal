@@ -11,7 +11,7 @@ gi.require_version("GObject", "2.0")
 from gi.repository import GLib, GObject
 from themes import THEME_NAMES, BLUR_MODES
 
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.2.1"
 
 CURSOR_SHAPES = ("block", "ibeam", "underline")
 
