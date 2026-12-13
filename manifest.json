@@ -40,8 +40,8 @@
     {
       "path": "bin/tuxixi",
       "group": "self",
-      "sha256": "48640379c393d1a5bb6d53d6153ed4690dbb0b47688f059d4cc3be380660d44f",
-      "size": 8800,
+      "sha256": "fdf67ab576455b4e4389727c7225df57cc1a2647b6befc728a9bd3e0cd931d10",
+      "size": 8408,
       "executable": true
     },
     {
