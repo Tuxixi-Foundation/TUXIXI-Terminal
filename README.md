@@ -18,10 +18,10 @@ A customizable Linux terminal emulator built with Python 3, GTK4, and VTE.
 - Independent text color customization with a `Keep` option across all themes, plus separate text colors for Blur/Glass modes
 - Independent theme opacity, Glass transparency mode, and dual Blur modes (pre-blurred Static wallpaper blur & customizable Smoky matte with darkness slider)
 - Optimized low-memory GTK4 / VTE footprint with instant startup, automatic memory trimming, and lazy resource loading
-- CLI flags for file managers and scripts (`-d` / `--working-directory`, `-e` / `--command`, `-v` / `--version`, `-h` / `--help`)
+- CLI flags for file managers and scripts (`-d` / `--working-directory` and `-e` / `--command`)
 - Crisp transparent vector SVG icon (`tuxixi.svg`)
 - 19 built-in themes with live multi-window synchronization
-- Official GPG-signed package repositories for Arch (`pacman`), Debian/Ubuntu (`apt`), and Fedora (`dnf`), plus manifest-verified transactional updater (`tuxixi update`) with SHA-256 checks and automatic rollback
+- Official package repositories for Arch (`pacman`), Debian/Ubuntu (`apt`), and Fedora (`dnf`), plus manifest-verified transactional updater (`tuxixi update`) with SHA-256 checks and automatic rollback
 - Built-in `tuxixi` CLI utility isolated to TUXIXI sessions
 - X11 and Wayland support (including Hyprland, Sway, KDE, GNOME, XFCE, LXQt)
 
@@ -68,6 +68,14 @@ EOF
 sudo dnf install tuxixi-terminal
 ```
 
+### Migrating Existing Repo Users to GPG Verification
+
+All repositories (`pacman`, `apt`, `dnf`) are now GPG-signed (`6837F2E5B5B8A494F8BD6432ED66FD53AD903375`):
+
+- **Arch Linux (required before `pacman -Syu`):** Run the two `pacman-key` commands from the Arch section above once, and optionally set `SigLevel = Required DatabaseRequired` in `/etc/pacman.conf`.
+- **Debian / Ubuntu (recommended):** Re-run the Debian / Ubuntu commands above to replace `[trusted=yes]` with `[signed-by=/usr/share/keyrings/tuxixi.gpg]`.
+- **Fedora (recommended):** Re-run the Fedora `tuxixi.repo` command above to enable `gpgcheck=1` and `repo_gpgcheck=1`.
+
 ### Quick Install (One-Line)
 
 ```bash
@@ -104,8 +112,6 @@ CLI launch flags:
 
 - `tuxixi-terminal -d <dir>` / `--working-directory <dir>` – Open in a specific directory
 - `tuxixi-terminal -e <cmd>` / `--command <cmd>` – Run a command directly
-- `tuxixi-terminal -v` / `--version` – Print version and exit
-- `tuxixi-terminal -h` / `--help` – Show help and exit
 
 ## Shortcuts
 
@@ -121,7 +127,7 @@ CLI launch flags:
 - `Ctrl + Shift + O` – Glass mode (transparency)
 - `Ctrl + Shift + B` – Blur mode (Static / Smoky / Off)
 - `Ctrl + Shift + N` – New window
-- `Ctrl + Shift + +` / `-` / `0` (or `Ctrl + +` / `-` / `0`) – Increase / decrease / reset font size
+- `Ctrl + Shift + +` / `-` / `0` – Increase / decrease / reset font size
 - `Ctrl + Shift + C` / `V` – Copy / Paste
 
 ## Uninstallation
