@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "2.2.1",
+  "version": "2.3.0",
   "files": [
     {
       "path": "main.py",
@@ -33,7 +33,7 @@
     {
       "path": "updater.py",
       "group": "self",
-      "sha256": "019283d03571ef3acd408cc784867a0d5f4f6beb08e05c83007fc8668c96076c",
+      "sha256": "24cd25d4c87856ebf228193b8fe51dcdb2bfb07f076595f9821e772b48f86055",
       "size": 24473,
       "executable": false
     },
