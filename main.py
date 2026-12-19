@@ -219,18 +219,26 @@ class TuxixiApplication(Gtk.Application):
             background-image: linear-gradient(135deg, #111827 0%, #1e293b 50%, #0f172a 100%);
         }
         .tuxixi-tabbar {
-            padding: 3px 6px;
-            min-height: 26px;
+            padding: 4px 6px;
+            min-height: 28px;
         }
         .tuxixi-tab {
             background-color: transparent;
-            border-radius: 5px;
-            padding: 2px 6px 2px 10px;
-            min-height: 22px;
+            border-radius: 6px;
+            padding: 2px 8px;
+            min-width: 90px;
+            min-height: 24px;
             transition: background-color 120ms ease, color 120ms ease;
         }
         .tuxixi-tab.active {
             font-weight: 600;
+        }
+        .tuxixi-tabbar-classic .tuxixi-tab {
+            min-width: 0;
+            min-height: 22px;
+            padding: 2px 6px 2px 10px;
+            border-radius: 5px;
+            border-right: none;
         }
         .tuxixi-tab-title {
             font-size: 12px;
@@ -564,16 +572,25 @@ class TuxixiApplication(Gtk.Application):
             background-color: {tabbar_bg};
             border-bottom: 1px solid alpha({text_hex}, 0.14);
         }}
+        .tuxixi-tabbar.tuxixi-tabbar-single {{
+            border-bottom-color: transparent;
+        }}
         .tuxixi-tab {{
-            color: alpha({text_hex}, 0.65);
+            color: alpha({text_hex}, 0.60);
+        }}
+        .tuxixi-tab:not(.active):not(.tuxixi-tab-last) {{
+            border-right: 1px solid alpha({text_hex}, 0.10);
+            border-radius: 0;
         }}
         .tuxixi-tab:hover {{
-            background-color: alpha({text_hex}, 0.10);
+            background-color: alpha({text_hex}, 0.08);
             color: {text_hex};
+            border-radius: 6px;
         }}
         .tuxixi-tab.active {{
-            background-color: alpha({text_hex}, 0.16);
+            background-color: alpha({text_hex}, 0.14);
             color: {text_hex};
+            border-radius: 6px;
         }}
         .tuxixi-tab-close {{
             color: alpha({text_hex}, 0.75);
