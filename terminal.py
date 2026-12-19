@@ -1,7 +1,10 @@
 import os
 import pwd
+import shlex
+import signal
 import stat
 import sys
+import urllib.parse
 import gi
 
 gi.require_version("Vte", "3.91")
@@ -13,6 +16,8 @@ from settings import APP_VERSION
 from themes import get_colors, get_palette
 
 MANAGED_BINARIES = ("tuxixi",)
+PCRE2_MULTILINE = 0x00000400
+URL_REGEX_PATTERN = r"(?:https?|ftp)://[^\s<>\"'`)\]]+|www\.[^\s<>\"'`)\]]+"
 
 CURSOR_SHAPE_MAP = {
     "block": Vte.CursorShape.BLOCK,
@@ -120,6 +125,8 @@ class TuxixiTerminal(Gtk.Box):
         self.vte.set_vexpand(True)
         self.vte.set_scrollback_lines(3000)
         self.vte.set_audible_bell(False)
+        self.vte.set_allow_hyperlink(True)
+        self._setup_url_matching()
         self.append(self.vte)
 
         key_controller = Gtk.EventControllerKey()
@@ -131,10 +138,31 @@ class TuxixiTerminal(Gtk.Box):
         focus_controller.connect("enter", self._on_focus_enter)
         self.vte.add_controller(focus_controller)
 
+        lclick = Gtk.GestureClick()
+        lclick.set_button(1)
+        lclick.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        lclick.connect("pressed", self._on_left_click)
+        self.vte.add_controller(lclick)
+
         rclick = Gtk.GestureClick()
         rclick.set_button(3)
         rclick.connect("pressed", self._on_right_click)
         self.vte.add_controller(rclick)
+
+        scroll_zoom = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
+        scroll_zoom.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        scroll_zoom.connect("scroll", self._on_scroll_zoom)
+        self.vte.add_controller(scroll_zoom)
+
+        drop_target = Gtk.DropTarget.new(
+            GObject.TYPE_NONE,
+            Gdk.DragAction.COPY | Gdk.DragAction.MOVE | Gdk.DragAction.LINK,
+        )
+        drop_target.set_gtypes([Gdk.FileList, Gio.File, GObject.TYPE_STRING])
+        drop_target.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        drop_target.connect("enter", lambda _t, _x, _y: Gdk.DragAction.COPY)
+        drop_target.connect("drop", self._on_file_drop)
+        self.vte.add_controller(drop_target)
 
         self.vte.connect("child-exited", self._on_child_exited)
         self.vte.connect("window-title-changed", self._on_vte_title_changed)
@@ -150,6 +178,97 @@ class TuxixiTerminal(Gtk.Box):
         self._apply_padding()
         self._apply_theme()
         self._start_session()
+
+    def _setup_url_matching(self):
+        try:
+            regex = Vte.Regex.new_for_match(URL_REGEX_PATTERN, -1, PCRE2_MULTILINE)
+            tag = self.vte.match_add_regex(regex, 0)
+            self.vte.match_set_cursor_name(tag, "pointer")
+        except Exception:
+            pass
+
+    def _get_url_at(self, x, y):
+        try:
+            hyperlink = self.vte.check_hyperlink_at(x, y)
+            if hyperlink:
+                return hyperlink
+        except Exception:
+            pass
+        try:
+            result = self.vte.check_match_at(x, y)
+            match = result[0] if isinstance(result, tuple) else result
+            if match:
+                url = str(match).rstrip(".,;:!?'\"")
+                if url.startswith("www."):
+                    url = "https://" + url
+                return url
+        except Exception:
+            pass
+        return None
+
+    def _on_left_click(self, gesture, n_press, x, y):
+        if self._closed or n_press != 1:
+            return
+        state = gesture.get_current_event_state()
+        if not (state & Gdk.ModifierType.CONTROL_MASK):
+            return
+        url = self._get_url_at(x, y)
+        if not url:
+            return
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        try:
+            Gio.AppInfo.launch_default_for_uri(url, None)
+        except Exception:
+            pass
+
+    def _on_scroll_zoom(self, controller, _dx, dy):
+        if self._closed:
+            return False
+        state = controller.get_current_event_state()
+        if not (state & Gdk.ModifierType.CONTROL_MASK):
+            return False
+        if dy < 0:
+            self.settings.change_font_size(1)
+            return True
+        if dy > 0:
+            self.settings.change_font_size(-1)
+            return True
+        return False
+
+    def _on_file_drop(self, _target, value, _x, _y):
+        if self._closed or value is None:
+            return False
+        paths = []
+        if isinstance(value, Gdk.FileList):
+            for gfile in value.get_files():
+                p = gfile.get_path()
+                if p:
+                    paths.append(p)
+        elif isinstance(value, Gio.File):
+            p = value.get_path()
+            if p:
+                paths.append(p)
+        elif isinstance(value, str):
+            for raw_line in value.splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("file://"):
+                    parsed = urllib.parse.urlparse(line)
+                    p = urllib.parse.unquote(parsed.path)
+                    if p:
+                        paths.append(p)
+                else:
+                    paths.append(line)
+        if not paths:
+            return False
+        text = " ".join(shlex.quote(p) for p in paths) + " "
+        try:
+            self.vte.feed_child(text.encode("utf-8"))
+        except TypeError:
+            self.vte.feed_child(text, len(text))
+        self.vte.grab_focus()
+        return True
 
     def _ensure_context_menu(self):
         if self._context_menu is not None:
@@ -226,6 +345,12 @@ class TuxixiTerminal(Gtk.Box):
                 pass
             self._context_menu = None
             self._copy_menu_btn = None
+        if self._child_pid is not None:
+            try:
+                os.kill(self._child_pid, signal.SIGHUP)
+            except OSError:
+                pass
+            self._child_pid = None
         if self._cancellable is not None:
             self._cancellable.cancel()
         if self._banner_proc is not None:
@@ -520,7 +645,9 @@ class TuxixiTerminal(Gtk.Box):
         )
 
     def _on_child_exited(self, _terminal, status):
-        self.emit("session-closed", status)
+        self._child_pid = None
+        if not self._closed:
+            self.emit("session-closed", status)
 
     def _on_key_pressed(self, _controller, keyval, _keycode, state):
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
