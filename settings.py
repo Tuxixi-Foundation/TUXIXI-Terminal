@@ -1,4 +1,5 @@
 import ctypes
+import datetime
 import gc
 import json
 import os
@@ -11,9 +12,55 @@ gi.require_version("GObject", "2.0")
 from gi.repository import GLib, GObject
 from themes import THEME_NAMES, BLUR_MODES
 
-APP_VERSION = "2.2.1"
+APP_VERSION = "2.3.0"
 
 CURSOR_SHAPES = ("block", "ibeam", "underline")
+TAB_STYLES = ("minimal", "classic")
+SNOW_MODES = ("auto", "on", "off")
+
+_SOUTHERN_TZ_PREFIXES = (
+    "Australia/",
+    "Antarctica/",
+    "Pacific/Auckland",
+    "Pacific/Chatham",
+    "Pacific/Fiji",
+    "Africa/Johannesburg",
+    "Africa/Windhoek",
+    "Africa/Harare",
+    "Africa/Maputo",
+    "Africa/Gaborone",
+    "America/Argentina/",
+    "America/Buenos_Aires",
+    "America/Sao_Paulo",
+    "America/Santiago",
+    "America/Montevideo",
+    "America/Asuncion",
+    "America/La_Paz",
+    "America/Lima",
+)
+
+
+def is_local_winter():
+    """Return True if the current local date is in winter for the system's hemisphere."""
+    tz_name = os.environ.get("TZ", "").lstrip(":")
+    if not tz_name:
+        try:
+            real = os.path.realpath("/etc/localtime")
+            if "zoneinfo/" in real:
+                tz_name = real.split("zoneinfo/", 1)[1]
+        except OSError:
+            tz_name = ""
+    southern = any(tz_name.startswith(prefix) for prefix in _SOUTHERN_TZ_PREFIXES)
+    month = datetime.date.today().month
+    return month in (6, 7, 8) if southern else month in (12, 1, 2)
+
+
+def is_snow_active(snow_mode):
+    if snow_mode == "on" or snow_mode is True:
+        return True
+    if snow_mode == "off" or snow_mode is False:
+        return False
+    return is_local_winter()
 
 DEFAULT_SETTINGS = {
     "font": "Monospace",
@@ -32,6 +79,10 @@ DEFAULT_SETTINGS = {
     "smoky_opacity": 0.80,  # smoky blur opacity (0.35..1.00)
     "smoky_darkness": 50,  # smoky background darkness (0=light .. 100=deep dark)
     "gpu_acceleration": False,  # True = GTK4 GPU (ngl/vulkan), False = Cairo (low RAM)
+    "tab_style": "minimal",  # "minimal" (Ghostty-style) | "classic" (compact left-aligned)
+    "window_width": 840,
+    "window_height": 520,
+    "snow_mode": "auto",  # "auto" (local winter) | "on" | "off"
 }
 
 PREFERRED_MONO_FONTS = (
@@ -244,6 +295,28 @@ class SettingsManager(GObject.Object):
                 return True, value
             return False, None
 
+        if key == "tab_style":
+            if isinstance(value, str) and value in TAB_STYLES:
+                return True, value
+            return False, None
+
+        if key == "window_width":
+            if isinstance(value, int) and not isinstance(value, bool):
+                return True, max(360, min(3840, value))
+            return False, None
+
+        if key == "window_height":
+            if isinstance(value, int) and not isinstance(value, bool):
+                return True, max(240, min(2160, value))
+            return False, None
+
+        if key == "snow_mode":
+            if isinstance(value, bool):
+                return True, ("on" if value else "off")
+            if isinstance(value, str) and value in SNOW_MODES:
+                return True, value
+            return False, None
+
         return True, value
 
     def _validate(self, raw):
@@ -269,6 +342,10 @@ class SettingsManager(GObject.Object):
             "smoky_opacity",
             "smoky_darkness",
             "gpu_acceleration",
+            "tab_style",
+            "window_width",
+            "window_height",
+            "snow_mode",
         ):
             if key in raw:
                 ok, clean_val = self._validate_value(key, raw.get(key))
