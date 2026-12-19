@@ -1,3 +1,4 @@
+import math
 import os
 import time
 import gi
@@ -5,7 +6,13 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gtk, Gdk, GLib, Pango
-from settings import APP_VERSION, DEFAULT_SETTINGS, get_available_fonts, trim_memory
+from settings import (
+    APP_VERSION,
+    DEFAULT_SETTINGS,
+    get_available_fonts,
+    is_snow_active,
+    trim_memory,
+)
 from terminal import TuxixiTerminal
 from themes import (
     THEMES,
@@ -352,7 +359,26 @@ class ThemeStudioDialog(Gtk.Window):
         pad_row.append(pad_ctrl)
         page.append(pad_row)
 
-        # 4. GPU acceleration
+        # 4. Tab bar style
+        tab_row = self._make_setting_row(
+            "Tab Bar", "Minimal hides tabs when only one is open"
+        )
+        tab_btns_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        tab_btns_box.set_valign(Gtk.Align.CENTER)
+        self._tab_style_btns = {}
+        for style_id, style_lbl in (
+            ("minimal", "Minimal"),
+            ("classic", "Classic"),
+        ):
+            btn = Gtk.Button(label=style_lbl)
+            btn.add_css_class("tuxixi-pill-btn")
+            btn.connect("clicked", lambda _b, sid=style_id: self._on_tab_style_clicked(sid))
+            tab_btns_box.append(btn)
+            self._tab_style_btns[style_id] = btn
+        tab_row.append(tab_btns_box)
+        page.append(tab_row)
+
+        # 5. GPU acceleration
         gpu_row = self._make_setting_row(
             "GPU Acceleration", "GTK4 hardware rendering (restart required)"
         )
@@ -361,6 +387,26 @@ class ThemeStudioDialog(Gtk.Window):
         self.gpu_switch.connect("notify::active", self._on_gpu_toggled)
         gpu_row.append(self.gpu_switch)
         page.append(gpu_row)
+
+        # 6. Winter snow drift overlay
+        snow_row = self._make_setting_row(
+            "Winter Snow", "Auto enables during your local winter"
+        )
+        snow_btns_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        snow_btns_box.set_valign(Gtk.Align.CENTER)
+        self._snow_btns = {}
+        for mode_id, mode_lbl in (
+            ("auto", "Auto"),
+            ("on", "On"),
+            ("off", "Off"),
+        ):
+            btn = Gtk.Button(label=mode_lbl)
+            btn.add_css_class("tuxixi-pill-btn")
+            btn.connect("clicked", lambda _b, mid=mode_id: self._on_snow_mode_clicked(mid))
+            snow_btns_box.append(btn)
+            self._snow_btns[mode_id] = btn
+        snow_row.append(snow_btns_box)
+        page.append(snow_row)
 
         self._sync_cursor_controls()
         self._sync_extra_controls()
@@ -712,7 +758,7 @@ class ThemeStudioDialog(Gtk.Window):
             self._sync_text_color_controls()
         elif key in ("cursor_shape", "cursor_blink"):
             self._sync_cursor_controls()
-        elif key in ("padding", "gpu_acceleration"):
+        elif key in ("padding", "gpu_acceleration", "tab_style", "snow_mode"):
             self._sync_extra_controls()
 
     def _sync_extra_controls(self):
@@ -720,10 +766,44 @@ class ThemeStudioDialog(Gtk.Window):
         try:
             pad = int(self.settings.get("padding", DEFAULT_SETTINGS["padding"]))
             gpu = bool(self.settings.get("gpu_acceleration", False))
+            snow_mode = self.settings.get("snow_mode", DEFAULT_SETTINGS["snow_mode"])
+            tab_style = self.settings.get("tab_style", DEFAULT_SETTINGS["tab_style"])
             self.padding_badge.set_text(f"{pad} px")
             self.gpu_switch.set_active(gpu)
+            for mid, btn in self._snow_btns.items():
+                if mid == snow_mode:
+                    btn.add_css_class("active")
+                else:
+                    btn.remove_css_class("active")
+            for sid, btn in self._tab_style_btns.items():
+                if sid == tab_style:
+                    btn.add_css_class("active")
+                else:
+                    btn.remove_css_class("active")
         finally:
             self._syncing = False
+
+    def _on_snow_mode_clicked(self, mode_id):
+        if self._syncing:
+            return
+        self._syncing = True
+        try:
+            self.settings.set("snow_mode", mode_id)
+            self.status_lbl.set_text(f"Winter snow: {mode_id}")
+        finally:
+            self._syncing = False
+        self._sync_extra_controls()
+
+    def _on_tab_style_clicked(self, style_id):
+        if self._syncing:
+            return
+        self._syncing = True
+        try:
+            self.settings.set("tab_style", style_id)
+            self.status_lbl.set_text(f"Tab bar style: {style_id}")
+        finally:
+            self._syncing = False
+        self._sync_extra_controls()
 
     def _step_padding(self, delta):
         current = int(self.settings.get("padding", DEFAULT_SETTINGS["padding"]))
@@ -1031,17 +1111,28 @@ class ThemeStudioDialog(Gtk.Window):
 
 class TuxixiTabItem(Gtk.Box):
     def __init__(self, title, on_select, on_close):
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self.add_css_class("tuxixi-tab")
+        self.set_hexpand(True)
         self._on_select = on_select
         self._on_close = on_close
         self._last_title = title
         self._last_tooltip = None
+        self._is_active = False
+        self._hovered = False
+        self._tab_style = "minimal"
+
+        # Left spacer balances the right close button so the title stays centered
+        self._left_spacer = Gtk.Box()
+        self._left_spacer.set_size_request(18, 1)
+        self.append(self._left_spacer)
 
         self.label = Gtk.Label(label=title)
         self.label.add_css_class("tuxixi-tab-title")
+        self.label.set_hexpand(True)
+        self.label.set_halign(Gtk.Align.CENTER)
         self.label.set_ellipsize(Pango.EllipsizeMode.END)
-        self.label.set_max_width_chars(20)
+        self.label.set_max_width_chars(32)
         self.append(self.label)
 
         self.close_btn = Gtk.Button(label="×")
@@ -1078,11 +1169,37 @@ class TuxixiTabItem(Gtk.Box):
             self._last_tooltip = tip
             self.set_tooltip_text(tip)
 
+    def _sync_close_opacity(self):
+        if self._hovered:
+            self.close_btn.set_opacity(1.0)
+        elif self._is_active and self._tab_style == "minimal":
+            self.close_btn.set_opacity(0.75)
+        else:
+            self.close_btn.set_opacity(0.0)
+
+    def set_tab_style(self, style):
+        self._tab_style = "classic" if style == "classic" else "minimal"
+        if self._tab_style == "classic":
+            self.set_hexpand(False)
+            self._left_spacer.set_visible(False)
+            self.label.set_hexpand(False)
+            self.label.set_halign(Gtk.Align.START)
+            self.label.set_max_width_chars(20)
+        else:
+            self.set_hexpand(True)
+            self._left_spacer.set_visible(True)
+            self.label.set_hexpand(True)
+            self.label.set_halign(Gtk.Align.CENTER)
+            self.label.set_max_width_chars(32)
+        self._sync_close_opacity()
+
     def _on_enter(self, _controller, _x, _y):
-        self.close_btn.set_opacity(1.0)
+        self._hovered = True
+        self._sync_close_opacity()
 
     def _on_leave(self, _controller):
-        self.close_btn.set_opacity(0.0)
+        self._hovered = False
+        self._sync_close_opacity()
 
     def _on_pressed(self, gesture, _n_press, x, y):
         button = gesture.get_current_button()
@@ -1103,10 +1220,12 @@ class TuxixiTabItem(Gtk.Box):
                 self._on_select()
 
     def set_active(self, active):
-        if active:
+        self._is_active = bool(active)
+        if self._is_active:
             self.add_css_class("active")
         else:
             self.remove_css_class("active")
+        self._sync_close_opacity()
 
 
 class TuxixiPaneContainer(Gtk.Box):
@@ -1456,13 +1575,62 @@ class TuxixiPaneContainer(Gtk.Box):
         self._root_widget = None
 
 
+class WinterSnowDrift(Gtk.DrawingArea):
+    """Lightweight static Cairo snow drift overlay along the bottom edge (0% idle CPU)."""
+
+    def __init__(self):
+        super().__init__()
+        self.set_content_height(16)
+        self.set_hexpand(True)
+        self.set_valign(Gtk.Align.END)
+        self.set_can_target(False)
+        self.set_draw_func(self._on_draw)
+
+    def _draw_ridge(self, cr, width, height, base_y, amp1, freq1, phase1, amp2, freq2, rgba):
+        cr.new_path()
+        cr.move_to(0, height)
+        step = 6
+        x = 0
+        while x <= width + step:
+            cx = min(x, width)
+            edge = min(1.0, cx / 24.0, (width - cx) / 24.0)
+            wave = (
+                math.sin(cx * freq1 + phase1) * amp1
+                + math.sin(cx * freq2 + phase1 * 1.7) * amp2
+                + math.sin(cx * 0.14 + phase1 * 0.5) * 1.0
+            )
+            y = height - max(0.0, (base_y + wave) * edge)
+            cr.line_to(cx, y)
+            x += step
+        cr.line_to(width, height)
+        cr.close_path()
+        cr.set_source_rgba(*rgba)
+        cr.fill()
+
+    def _on_draw(self, _area, cr, width, height):
+        if width <= 0 or height <= 0:
+            return
+        self._draw_ridge(
+            cr, width, height,
+            base_y=8.5, amp1=2.8, freq1=0.022, phase1=0.6,
+            amp2=1.4, freq2=0.065, rgba=(0.82, 0.88, 0.96, 0.42),
+        )
+        self._draw_ridge(
+            cr, width, height,
+            base_y=5.8, amp1=2.2, freq1=0.031, phase1=2.1,
+            amp2=1.2, freq2=0.082, rgba=(0.95, 0.97, 1.0, 0.88),
+        )
+
+
 class TuxixiWindow(Gtk.ApplicationWindow):
     def __init__(self, app, settings_manager, cwd=None, command_argv=None):
+        win_w = int(settings_manager.get("window_width", DEFAULT_SETTINGS["window_width"]))
+        win_h = int(settings_manager.get("window_height", DEFAULT_SETTINGS["window_height"]))
         super().__init__(
             application=app,
             title="TUXIXI",
-            default_width=700,
-            default_height=450,
+            default_width=win_w,
+            default_height=win_h,
         )
         self.app = app
         self.settings = settings_manager
@@ -1504,7 +1672,10 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         self.tabs_scroller.set_hexpand(True)
         self.tabs_scroller.set_propagate_natural_width(False)
 
-        self.tabs_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.tabs_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.tabs_box.set_homogeneous(True)
+        self.tabs_box.set_hexpand(True)
+        self.tabs_box.set_visible(False)
         self.tabs_scroller.set_child(self.tabs_box)
 
         scroll_ctrl = Gtk.EventControllerScroll.new(
@@ -1556,6 +1727,12 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         self.stack.set_hexpand(True)
         self.stack.set_vexpand(True)
         root_box.append(self.stack)
+
+        self.snow_drift = WinterSnowDrift()
+        self.snow_drift.set_visible(
+            is_snow_active(self.settings.get("snow_mode", DEFAULT_SETTINGS["snow_mode"]))
+        )
+        self.overlay.add_overlay(self.snow_drift)
 
         self._settings_handler_id = self.settings.connect(
             "settings-changed", self._on_settings_changed
@@ -1707,6 +1884,12 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         GLib.idle_add(_do_scroll)
 
     def _on_close_request(self, _window):
+        if not self._is_closed and not self.is_maximized() and not self.is_fullscreen():
+            w = self.get_width()
+            h = self.get_height()
+            if w >= 360 and h >= 240:
+                self.settings.set("window_width", w)
+                self.settings.set("window_height", h)
         self._is_closed = True
         if self._title_debounce_id is not None:
             GLib.source_remove(self._title_debounce_id)
@@ -1730,6 +1913,12 @@ class TuxixiWindow(Gtk.ApplicationWindow):
     def _on_settings_changed(self, _settings, key, _value):
         if key in ("blur_mode", "transparent"):
             self._apply_blur_state()
+        elif key == "tab_style":
+            self._update_tabs_visibility()
+        elif key == "snow_mode":
+            self.snow_drift.set_visible(
+                is_snow_active(self.settings.get("snow_mode", DEFAULT_SETTINGS["snow_mode"]))
+            )
 
     def _apply_blur_state(self):
         blur_mode = self.settings.get("blur_mode", "off")
@@ -1819,6 +2008,35 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         terminal_view.connect("title-changed", self._on_terminal_title_changed)
         terminal_view.connect("session-closed", self._on_session_closed)
 
+    def _update_tabs_visibility(self):
+        tab_style = self.settings.get("tab_style", DEFAULT_SETTINGS["tab_style"])
+        is_classic = tab_style == "classic"
+        if is_classic:
+            self.tabbar.add_css_class("tuxixi-tabbar-classic")
+            self.tabbar.remove_css_class("tuxixi-tabbar-single")
+            self.tabs_box.set_homogeneous(False)
+            self.tabs_box.set_spacing(4)
+            self.tabs_box.set_visible(True)
+        else:
+            self.tabbar.remove_css_class("tuxixi-tabbar-classic")
+            self.tabs_box.set_homogeneous(True)
+            self.tabs_box.set_spacing(0)
+            show_tabs = len(self._tabs) > 1
+            self.tabs_box.set_visible(show_tabs)
+            if show_tabs:
+                self.tabbar.remove_css_class("tuxixi-tabbar-single")
+            else:
+                self.tabbar.add_css_class("tuxixi-tabbar-single")
+
+        last_idx = len(self._tabs) - 1
+        for i, entry in enumerate(self._tabs):
+            item = entry["item"]
+            item.set_tab_style(tab_style)
+            if i == last_idx:
+                item.add_css_class("tuxixi-tab-last")
+            else:
+                item.remove_css_class("tuxixi-tab-last")
+
     def add_tab(self, cwd=None, command_argv=None):
         self._uid_seq += 1
         page_name = f"tab-{self._uid_seq}"
@@ -1847,6 +2065,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
 
         self.tabs_box.append(tab_item)
         self.stack.add_named(pane_container, page_name)
+        self._update_tabs_visibility()
         self._refresh_tab_titles()
         self.select_tab(pane_container)
 
@@ -1899,6 +2118,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
             self.close()
             return
 
+        self._update_tabs_visibility()
         self._refresh_tab_titles()
 
         if was_active:
