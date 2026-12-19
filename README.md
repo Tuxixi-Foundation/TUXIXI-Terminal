@@ -6,15 +6,18 @@ A customizable Linux terminal emulator built with Python 3, GTK4, and VTE.
 ![GTK4](https://img.shields.io/badge/GTK4-VTE%203.91-007ec6)
 ![Platform](https://img.shields.io/badge/Platform-Linux-4c1)
 ![License](https://img.shields.io/badge/License-GPL--3.0-dfb317)
-![Version](https://img.shields.io/badge/Version-2.2.1-7c3aed)
+![Version](https://img.shields.io/badge/Version-2.3.0-7c3aed)
 
 ## Features
 
 - Works with your real system shell (Bash, Zsh, Fish) with proper terminal identity (`TERM_PROGRAM=tuxixi`, `COLORTERM=truecolor`, native `tuxixi` process name for `fastfetch`)
-- Minimalist top tab bar with debounced dynamic titles, hover close button, and overflow scrolling
-- Recursive split panes (side-by-side and top/bottom) with keyboard navigation
+- Ghostty-style `Minimal` tab bar (hides tabs when only one is open, divides width equally on 2+ tabs) with a live `Minimal` / `Classic` switch in `Appearance → Terminal`
+- Recursive split panes (side-by-side and top/bottom) with keyboard navigation and clean shell termination (`SIGHUP`)
+- `Ctrl + Click` to open URLs and OSC 8 hyperlinks directly in your default browser
+- Drag & Drop file/folder paths from any Linux file manager (Dolphin, Nautilus, Thunar, etc.) into the terminal
+- `Ctrl + Mouse Scroll` font zoom and automatic window size memory across sessions
 - Minimalist right-click context menu (`Copy`, `Paste`, `New Tab`, `Split Right`, `Split Down`, `Clear`, `Appearance`)
-- Minimalist Appearance Studio (`Themes`, `Fonts`, `Terminal`, `Custom`) with searchable system font picker (`Mono` / `All`), cursor shape & blink controls (`Block` / `Beam` / `Line`), inner padding (`0–24 px`), optional GTK4 GPU acceleration, live preview, custom user themes (`~/.config/tuxixi/themes.json`), and 16-color ANSI palettes
+- Minimalist Appearance Studio (`Themes`, `Fonts`, `Terminal`, `Custom`) with searchable system font picker (`Mono` / `All`), cursor shape & blink controls (`Block` / `Beam` / `Line`), inner padding (`0–24 px`), tab style, optional GTK4 GPU acceleration, live preview, custom user themes (`~/.config/tuxixi/themes.json`), and 16-color ANSI palettes
 - Independent text color customization with a `Keep` option across all themes, plus separate text colors for Blur/Glass modes
 - Independent theme opacity, Glass transparency mode, and dual Blur modes (pre-blurred Static wallpaper blur & customizable Smoky matte with darkness slider)
 - Optimized low-memory GTK4 / VTE footprint with instant startup, automatic memory trimming, and lazy resource loading
@@ -84,7 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/Tuxixi-Foundation/TUXIXI-Terminal/m
 
 ### Manual / Offline Install
 
-1. Download `tuxixi_terminal_v2.2.1.tar.gz` and `install.sh` from the Releases page into the same folder.
+1. Download `tuxixi_terminal_v2.3.0.tar.gz` and `install.sh` from the Releases page into the same folder.
 2. Open a terminal in that folder and run:
 
 ```bash
@@ -127,7 +130,8 @@ CLI launch flags:
 - `Ctrl + Shift + O` – Glass mode (transparency)
 - `Ctrl + Shift + B` – Blur mode (Static / Smoky / Off)
 - `Ctrl + Shift + N` – New window
-- `Ctrl + Shift + +` / `-` / `0` – Increase / decrease / reset font size
+- `Ctrl + Shift + +` / `-` / `0` (or `Ctrl + +` / `-` / `0`, `Ctrl + Scroll`) – Increase / decrease / reset font size
+- `Ctrl + Click` – Open URL or hyperlink in browser
 - `Ctrl + Shift + C` / `V` – Copy / Paste
 
 ## Uninstallation
@@ -168,4 +172,4 @@ Removes TUXIXI files, desktop entries, and icons without touching system package
 
 ---
 
-**TUXIXI Terminal 2.2.1** — *More freedom. More flexibility. More TUXIXI.*
+**TUXIXI Terminal 2.3.0** — *More freedom. More flexibility. More TUXIXI.*
