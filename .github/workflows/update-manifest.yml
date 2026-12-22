@@ -11,7 +11,7 @@ on:
       - "settings.py"
       - "themes.py"
       - "updater.py"
-      - "tuxixi-512.png"
+      - "tuxixi.svg"
       - "bin/**"
   workflow_dispatch:
 
