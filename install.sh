@@ -30,7 +30,8 @@ APP_VERSION=""
 APP_DIR="$HOME/.local/opt/tuxixi"
 USER_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
 BASE_ICON_DIR="$USER_DATA_DIR/icons"
-ICON_DIR="$BASE_ICON_DIR/hicolor/512x512/apps"
+ICON_DIR="$BASE_ICON_DIR/hicolor/scalable/apps"
+LEGACY_ICON_DIR="$BASE_ICON_DIR/hicolor/512x512/apps"
 DESKTOP_DIR="$USER_DATA_DIR/applications"
 
 cleanup() {
@@ -353,7 +354,7 @@ fi
 
 PROJECT_DIR="$(dirname "$MAIN_PY")"
 
-for req_file in "main.py" "ui.py" "terminal.py" "settings.py" "themes.py" "tuxixi-512.png" "bin/tuxixi"; do
+for req_file in "main.py" "ui.py" "terminal.py" "settings.py" "themes.py" "tuxixi.svg" "bin/tuxixi"; do
     if [[ ! -f "$PROJECT_DIR/$req_file" ]]; then
         echo "✗ Required file not found: $req_file"
         exit 1
@@ -401,9 +402,16 @@ echo "▸ Installing TUXIXI icon..."
 
 mkdir -p "$BASE_ICON_DIR" "$ICON_DIR"
 
-for icon_name in "tuxixi.png" "tuxixi-512.png" "org.tuxixi.Terminal.png"; do
-    cp -f "$APP_DIR/tuxixi-512.png" "$ICON_DIR/$icon_name"
-    cp -f "$APP_DIR/tuxixi-512.png" "$BASE_ICON_DIR/$icon_name"
+# Remove legacy PNG icons if upgrading from an older version
+for legacy_dir in "$BASE_ICON_DIR" "$LEGACY_ICON_DIR"; do
+    for old_icon in "tuxixi.png" "tuxixi-512.png" "org.tuxixi.Terminal.png"; do
+        rm -f -- "$legacy_dir/$old_icon" 2>/dev/null || true
+    done
+done
+
+for icon_name in "tuxixi.svg" "org.tuxixi.Terminal.svg"; do
+    cp -f "$APP_DIR/tuxixi.svg" "$ICON_DIR/$icon_name"
+    cp -f "$APP_DIR/tuxixi.svg" "$BASE_ICON_DIR/$icon_name"
 done
 
 echo "✓ Icon installed!"
@@ -424,7 +432,7 @@ Type=Application
 Name=TUXIXI Terminal
 Comment=TUXIXI Terminal Emulator v${APP_VERSION}
 Exec=python3 "$APP_DIR/main.py"
-Icon=$ICON_DIR/tuxixi-512.png
+Icon=tuxixi
 Terminal=false
 Categories=System;TerminalEmulator;
 StartupNotify=true
@@ -455,7 +463,7 @@ echo ""
 echo "  Distribution: $DISTRO_NAME"
 echo "  Application : $APP_DIR"
 echo "  Desktop     : $DESKTOP_DIR/org.tuxixi.Terminal.desktop"
-echo "  Icon        : $ICON_DIR/tuxixi-512.png"
+echo "  Icon        : $ICON_DIR/tuxixi.svg"
 echo ""
 echo "  Launch TUXIXI from your application menu."
 echo ""
