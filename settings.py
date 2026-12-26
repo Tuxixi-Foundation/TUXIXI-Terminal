@@ -12,7 +12,7 @@ gi.require_version("GObject", "2.0")
 from gi.repository import GLib, GObject
 from themes import THEME_NAMES, BLUR_MODES
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 
 CURSOR_SHAPES = ("block", "ibeam", "underline")
 TAB_STYLES = ("minimal", "classic")
@@ -65,6 +65,7 @@ def is_snow_active(snow_mode):
 DEFAULT_SETTINGS = {
     "font": "Monospace",
     "font_size": 11,
+    "line_height": 1.0,  # VTE cell height scale (1.00..1.30)
     "theme": "Alacritty Dark",
     "transparent": False,
     "blur_mode": "off",  # "off" | "static" | "smoky"
@@ -234,6 +235,11 @@ class SettingsManager(GObject.Object):
                 return True, max(6, min(48, value))
             return False, None
 
+        if key == "line_height":
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return True, round(max(1.0, min(1.3, float(value))), 2)
+            return False, None
+
         if key == "theme":
             if isinstance(value, str) and value in THEME_NAMES:
                 return True, value
@@ -328,6 +334,7 @@ class SettingsManager(GObject.Object):
         for key in (
             "font",
             "font_size",
+            "line_height",
             "theme",
             "transparent",
             "blur_mode",
