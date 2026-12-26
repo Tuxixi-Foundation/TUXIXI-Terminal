@@ -174,4 +174,4 @@ Removes TUXIXI files, desktop entries, and icons without touching system package
 
 ---
 
-**TUXIXI Terminal 2.3.0** — *More freedom. More flexibility. More TUXIXI.*
+**TUXIXI Terminal 2.4.0** — *More freedom. More flexibility. More TUXIXI.*
