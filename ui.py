@@ -277,11 +277,37 @@ class ThemeStudioDialog(Gtk.Window):
 
         self.font_reset_btn = Gtk.Button(label="Reset")
         self.font_reset_btn.add_css_class("tuxixi-pill-btn")
-        self.font_reset_btn.set_tooltip_text("Reset font to Monospace 11 pt")
+        self.font_reset_btn.set_tooltip_text("Reset font, size, and line height to defaults")
         self.font_reset_btn.connect("clicked", self._on_font_reset_clicked)
         ctrl_card.append(self.font_reset_btn)
 
         page.append(ctrl_card)
+
+        # Line height control
+        lh_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+
+        lh_lbl = Gtk.Label(label="Line Height", xalign=0)
+        lh_lbl.add_css_class("tuxixi-studio-heading")
+        lh_lbl.set_hexpand(True)
+        lh_card.append(lh_lbl)
+
+        lh_dec = Gtk.Button(label="−")
+        lh_dec.add_css_class("tuxixi-pill-btn")
+        lh_dec.connect("clicked", lambda _b: self._step_line_height(-0.05))
+        lh_card.append(lh_dec)
+
+        self.line_height_badge = Gtk.Label(
+            label=f"{float(self.settings.get('line_height', DEFAULT_SETTINGS['line_height'])):.2f}"
+        )
+        self.line_height_badge.add_css_class("tuxixi-size-badge")
+        lh_card.append(self.line_height_badge)
+
+        lh_inc = Gtk.Button(label="+")
+        lh_inc.add_css_class("tuxixi-pill-btn")
+        lh_inc.connect("clicked", lambda _b: self._step_line_height(0.05))
+        lh_card.append(lh_inc)
+
+        page.append(lh_card)
         return page
 
     def _make_setting_row(self, title, subtitle=None):
@@ -704,14 +730,28 @@ class ThemeStudioDialog(Gtk.Window):
         finally:
             self._syncing = False
 
+    def _step_line_height(self, delta):
+        current = float(self.settings.get("line_height", DEFAULT_SETTINGS["line_height"]))
+        new_lh = round(max(1.0, min(1.3, current + delta)), 2)
+        self._syncing = True
+        try:
+            self.settings.set("line_height", new_lh)
+            self.line_height_badge.set_text(f"{new_lh:.2f}")
+            self.status_lbl.set_text(f"Line height: {new_lh:.2f}")
+        finally:
+            self._syncing = False
+
     def _on_font_reset_clicked(self, _btn):
         default_font = DEFAULT_SETTINGS["font"]
         default_size = DEFAULT_SETTINGS["font_size"]
+        default_lh = DEFAULT_SETTINGS["line_height"]
         self._syncing = True
         try:
             self.settings.set("font", default_font)
             self.settings.set("font_size", default_size)
+            self.settings.set("line_height", default_lh)
             self.font_size_badge.set_text(f"{default_size} pt")
+            self.line_height_badge.set_text(f"{default_lh:.2f}")
             self._highlight_active_font(default_font)
             self._update_preview(
                 self._get_button_hex(self.bg_btn),
@@ -742,6 +782,9 @@ class ThemeStudioDialog(Gtk.Window):
                 self._get_button_hex(self.fg_btn),
             )
             self.status_lbl.set_text(f"Font size: {value} pt")
+        elif key == "line_height":
+            self.line_height_badge.set_text(f"{float(value):.2f}")
+            self.status_lbl.set_text(f"Line height: {float(value):.2f}")
         elif key == "theme":
             self._load_current_theme()
         elif key in (
@@ -1564,6 +1607,47 @@ class TuxixiPaneContainer(Gtk.Box):
             node = parent
         return None
 
+    def resize_direction(self, direction, step=40):
+        """Move the nearest matching split divider in the given direction."""
+        if len(self._panes) <= 1 or self._active_pane is None:
+            return False
+
+        want_orientation = (
+            Gtk.Orientation.HORIZONTAL
+            if direction in ("left", "right")
+            else Gtk.Orientation.VERTICAL
+        )
+        node = self._active_pane
+        target_paned = None
+        while node is not None and node is not self:
+            parent = node.get_parent()
+            if isinstance(parent, Gtk.Paned) and parent.get_orientation() == want_orientation:
+                target_paned = parent
+                break
+            node = parent
+
+        if target_paned is None:
+            return False
+
+        total = (
+            target_paned.get_allocated_width()
+            if want_orientation == Gtk.Orientation.HORIZONTAL
+            else target_paned.get_allocated_height()
+        )
+        if total <= 0:
+            return False
+
+        pos = target_paned.get_position()
+        if pos <= 0:
+            pos = total // 2
+
+        delta = -step if direction in ("left", "up") else step
+        min_pane = min(80, total // 4)
+        new_pos = max(min_pane, min(total - min_pane, pos + delta))
+        if new_pos != pos:
+            target_paned.set_position(int(new_pos))
+        return True
+
     def cleanup(self):
         self._on_terminal_created = None
         self._on_state_changed = None
@@ -1638,6 +1722,8 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         self._uid_seq = 0
         self._settings_handler_id = None
         self._studio_dialog = None
+        self._confirm_dialog = None
+        self._force_closing = False
         self._is_closed = False
         self._wallpaper_pic = None
         self._current_wallpaper_sig = None
@@ -1883,7 +1969,120 @@ class TuxixiWindow(Gtk.ApplicationWindow):
 
         GLib.idle_add(_do_scroll)
 
+    def _get_running_processes(self, panes):
+        names = []
+        for pane in panes:
+            name = pane.get_running_process_name()
+            if name and name not in names:
+                names.append(name)
+        return names
+
+    def _confirm_close_if_running(self, panes, subject, on_confirm):
+        running = self._get_running_processes(panes)
+        if not running:
+            on_confirm()
+            return
+
+        if self._confirm_dialog is not None:
+            self._confirm_dialog.present()
+            return
+
+        dialog = Gtk.Window(
+            title=f"Close {subject}?",
+            transient_for=self,
+            modal=True,
+            resizable=False,
+            default_width=360,
+        )
+        dialog.add_css_class("tuxixi-studio")
+        self._confirm_dialog = dialog
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.set_margin_start(18)
+        box.set_margin_end(18)
+        box.set_margin_top(16)
+        box.set_margin_bottom(16)
+
+        title_lbl = Gtk.Label(label=f"Close {subject}?", xalign=0)
+        title_lbl.add_css_class("tuxixi-row-title")
+        box.append(title_lbl)
+
+        if len(running) == 1:
+            msg = f"A process ({running[0]}) is still running.\nClosing will terminate it."
+        else:
+            joined = ", ".join(running[:3])
+            if len(running) > 3:
+                joined += f" +{len(running) - 3}"
+            msg = f"Processes ({joined}) are still running.\nClosing will terminate them."
+
+        msg_lbl = Gtk.Label(label=msg, xalign=0)
+        msg_lbl.add_css_class("tuxixi-setting-sub")
+        msg_lbl.set_wrap(True)
+        box.append(msg_lbl)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_row.set_halign(Gtk.Align.END)
+        btn_row.set_margin_top(4)
+
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.add_css_class("tuxixi-pill-btn")
+
+        close_btn = Gtk.Button(label="Close")
+        close_btn.add_css_class("tuxixi-studio-delete")
+
+        def _dismiss():
+            if self._confirm_dialog is dialog:
+                self._confirm_dialog = None
+            dialog.destroy()
+
+        def _on_cancel(_b=None):
+            _dismiss()
+
+        def _on_confirm(_b=None):
+            _dismiss()
+            on_confirm()
+
+        cancel_btn.connect("clicked", _on_cancel)
+        close_btn.connect("clicked", _on_confirm)
+
+        key_ctrl = Gtk.EventControllerKey()
+
+        def _on_dialog_key(_ctrl, keyval, _keycode, _state):
+            if keyval == Gdk.KEY_Escape:
+                _on_cancel()
+                return True
+            return False
+
+        key_ctrl.connect("key-pressed", _on_dialog_key)
+        dialog.add_controller(key_ctrl)
+
+        def _on_dialog_close(_win):
+            if self._confirm_dialog is dialog:
+                self._confirm_dialog = None
+            return False
+
+        dialog.connect("close-request", _on_dialog_close)
+
+        btn_row.append(cancel_btn)
+        btn_row.append(close_btn)
+        box.append(btn_row)
+        dialog.set_child(box)
+        dialog.present()
+        cancel_btn.grab_focus()
+
     def _on_close_request(self, _window):
+        if not self._force_closing and not self._is_closed:
+            all_panes = []
+            for entry in self._tabs:
+                all_panes.extend(entry["container"].panes)
+            if self._get_running_processes(all_panes):
+                def _do_close():
+                    self._force_closing = True
+                    self.close()
+
+                self._confirm_close_if_running(all_panes, "Window", _do_close)
+                return True
+
         if not self._is_closed and not self.is_maximized() and not self.is_fullscreen():
             w = self.get_width()
             h = self.get_height()
@@ -1891,6 +2090,10 @@ class TuxixiWindow(Gtk.ApplicationWindow):
                 self.settings.set("window_width", w)
                 self.settings.set("window_height", h)
         self._is_closed = True
+        if self._confirm_dialog is not None:
+            dlg = self._confirm_dialog
+            self._confirm_dialog = None
+            dlg.destroy()
         if self._title_debounce_id is not None:
             GLib.source_remove(self._title_debounce_id)
             self._title_debounce_id = None
@@ -2001,6 +2204,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         terminal_view.connect("request-close-tab", self._on_request_close_tab)
         terminal_view.connect("request-split", self._on_request_split)
         terminal_view.connect("request-focus-pane", self._on_request_focus_pane)
+        terminal_view.connect("request-resize-pane", self._on_request_resize_pane)
         terminal_view.connect("pane-focused", self._on_pane_focused)
         terminal_view.connect("request-switch-tab", self._on_request_switch_tab)
         terminal_view.connect("request-select-tab-index", self._on_request_select_tab_index)
@@ -2054,7 +2258,7 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         tab_item = TuxixiTabItem(
             title=f"{tab_number}: ~",
             on_select=lambda c=pane_container: self.select_tab(c),
-            on_close=lambda c=pane_container: self.close_tab(c),
+            on_close=lambda c=pane_container: self.request_close_tab(c),
         )
 
         self._tabs.append({
@@ -2130,10 +2334,22 @@ class TuxixiWindow(Gtk.ApplicationWindow):
     def _on_request_new_tab(self, terminal_view):
         self.add_tab(cwd=terminal_view.get_current_cwd())
 
+    def request_close_tab(self, pane_container):
+        self._confirm_close_if_running(
+            pane_container.panes,
+            "Tab",
+            lambda: self.close_tab(pane_container),
+        )
+
     def _on_request_close_tab(self, terminal_view):
         container = self._find_container_for_terminal(terminal_view)
         if container is not None:
-            container.close_pane(terminal_view)
+            subject = "Pane" if container.pane_count > 1 else "Tab"
+            self._confirm_close_if_running(
+                [terminal_view],
+                subject,
+                lambda: container.close_pane(terminal_view),
+            )
 
     def _on_request_split(self, terminal_view, direction):
         container = self._find_container_for_terminal(terminal_view)
@@ -2144,6 +2360,11 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         container = self._find_container_for_terminal(terminal_view)
         if container is not None:
             container.focus_direction(direction)
+
+    def _on_request_resize_pane(self, terminal_view, direction):
+        container = self._find_container_for_terminal(terminal_view)
+        if container is not None:
+            container.resize_direction(direction)
 
     def _on_pane_focused(self, terminal_view):
         container = self._find_container_for_terminal(terminal_view)
