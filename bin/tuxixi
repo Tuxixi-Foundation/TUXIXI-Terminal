@@ -1,5 +1,5 @@
 #!/bin/sh
-VERSION="2.3.0"
+VERSION="2.4.0"
 
 # TUXIXI Color Palette
 RESET='\033[0m'
@@ -44,6 +44,7 @@ show_help() {
     printf "  %bCtrl+Shift+D%b           %bSplit pane right (side by side)%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %bCtrl+Shift+E%b           %bSplit pane down (top / bottom)%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %bCtrl+Shift+Arrows%b      %bMove focus between split panes%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
+    printf "  %bCtrl+Alt+Arrows%b        %bResize split panes%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %bCtrl+Shift+W%b           %bClose pane / tab%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %bAlt+number / Ctrl+Tab%b    %bSwitch between tabs%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %bCtrl+Shift+T%b           %bChange theme%b\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
