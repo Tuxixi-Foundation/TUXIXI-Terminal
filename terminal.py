@@ -74,6 +74,11 @@ class TuxixiTerminal(Gtk.Box):
             None,
             (str,),
         ),
+        "request-resize-pane": (
+            GObject.SignalFlags.RUN_LAST,
+            None,
+            (str,),
+        ),
         "pane-focused": (
             GObject.SignalFlags.RUN_LAST,
             None,
@@ -119,11 +124,15 @@ class TuxixiTerminal(Gtk.Box):
         self._settings_handler_id = None
         self._context_menu = None
         self._copy_menu_btn = None
+        self._open_link_btn = None
+        self._copy_link_btn = None
+        self._link_menu_sep = None
+        self._context_url = None
 
         self.vte = Vte.Terminal()
         self.vte.set_hexpand(True)
         self.vte.set_vexpand(True)
-        self.vte.set_scrollback_lines(3000)
+        self.vte.set_scrollback_lines(10000)
         self.vte.set_audible_bell(False)
         self.vte.set_allow_hyperlink(True)
         self._setup_url_matching()
@@ -300,7 +309,11 @@ class TuxixiTerminal(Gtk.Box):
             sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
             sep.add_css_class("tuxixi-menu-sep")
             vbox.append(sep)
+            return sep
 
+        self._open_link_btn = _add_item("Open Link", self._open_context_url)
+        self._copy_link_btn = _add_item("Copy Link", self._copy_context_url)
+        self._link_menu_sep = _add_sep()
         self._copy_menu_btn = _add_item("Copy", self.vte.copy_clipboard)
         _add_item("Paste", self.vte.paste_clipboard)
         _add_sep()
@@ -314,6 +327,26 @@ class TuxixiTerminal(Gtk.Box):
         popover.set_child(vbox)
         self._context_menu = popover
 
+    def _open_context_url(self):
+        url = self._context_url
+        if not url:
+            return
+        try:
+            Gio.AppInfo.launch_default_for_uri(url, None)
+        except Exception:
+            pass
+
+    def _copy_context_url(self):
+        url = self._context_url
+        if not url:
+            return
+        try:
+            clipboard = self.vte.get_clipboard()
+            if clipboard is not None:
+                clipboard.set(url)
+        except Exception:
+            pass
+
     def _clear_terminal(self):
         self.vte.reset(False, True)
         try:
@@ -326,6 +359,14 @@ class TuxixiTerminal(Gtk.Box):
             return
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         self._ensure_context_menu()
+        self._context_url = self._get_url_at(x, y)
+        has_url = bool(self._context_url)
+        if self._open_link_btn is not None:
+            self._open_link_btn.set_visible(has_url)
+        if self._copy_link_btn is not None:
+            self._copy_link_btn.set_visible(has_url)
+        if self._link_menu_sep is not None:
+            self._link_menu_sep.set_visible(has_url)
         if self._copy_menu_btn is not None:
             self._copy_menu_btn.set_sensitive(self.vte.get_has_selection())
         rect = Gdk.Rectangle()
@@ -345,6 +386,10 @@ class TuxixiTerminal(Gtk.Box):
                 pass
             self._context_menu = None
             self._copy_menu_btn = None
+            self._open_link_btn = None
+            self._copy_link_btn = None
+            self._link_menu_sep = None
+            self._context_url = None
         if self._child_pid is not None:
             try:
                 os.kill(self._child_pid, signal.SIGHUP)
@@ -373,6 +418,37 @@ class TuxixiTerminal(Gtk.Box):
 
     def grab_terminal_focus(self):
         self.vte.grab_focus()
+
+    def get_running_process_name(self):
+        """Return the active foreground process name if a child command is running, else None."""
+        if self._closed or self._child_pid is None:
+            return None
+        try:
+            pty = self.vte.get_pty()
+            if pty is None:
+                return None
+            fd = pty.get_fd()
+            if fd < 0:
+                return None
+            fg_pgid = os.tcgetpgrp(fd)
+            if fg_pgid <= 0:
+                return None
+            shell_pgid = os.getpgid(self._child_pid)
+            if fg_pgid == shell_pgid:
+                return None
+            try:
+                with open(f"/proc/{fg_pgid}/comm", "r", encoding="utf-8") as f:
+                    name = f.read().strip()
+                if name:
+                    return name
+            except OSError:
+                pass
+            return "command"
+        except OSError:
+            return None
+
+    def has_running_process(self):
+        return self.get_running_process_name() is not None
 
     def get_current_cwd(self):
         uri = self.vte.get_current_directory_uri()
@@ -418,7 +494,7 @@ class TuxixiTerminal(Gtk.Box):
         self.emit("title-changed", self.get_dynamic_title())
 
     def _on_settings_changed(self, _settings, key, _value):
-        if key in ("font", "font_size"):
+        if key in ("font", "font_size", "line_height"):
             self._apply_font()
         elif key in ("cursor_shape", "cursor_blink"):
             self._apply_cursor()
@@ -437,10 +513,13 @@ class TuxixiTerminal(Gtk.Box):
     def _apply_font(self):
         font = self.settings.get("font", "Monospace")
         size = self.settings.get("font_size", 11)
+        line_height = float(self.settings.get("line_height", 1.0))
         description = Pango.FontDescription.new()
         description.set_family(font)
         description.set_size(size * Pango.SCALE)
         self.vte.set_font(description)
+        if hasattr(self.vte, "set_cell_height_scale"):
+            self.vte.set_cell_height_scale(line_height)
 
     def _apply_cursor(self):
         shape_key = self.settings.get("cursor_shape", "block")
@@ -505,13 +584,9 @@ class TuxixiTerminal(Gtk.Box):
         return "/bin/sh"
 
     def _get_shell_argv(self, shell):
-        shell_name = os.path.basename(shell)
-        if shell_name == "fish":
-            return [shell, "-l"]
-        if shell_name == "zsh":
-            return [shell, "-l", "-i"]
-        if shell_name == "bash":
-            return [shell, "--login", "-i"]
+        # Launch a standard interactive (non-login) shell so distro login
+        # profiles (e.g. Debian /etc/profile) do not overwrite PATH and strip
+        # TUXIXI's private bin directory.
         return [shell, "-i"]
 
     def _ensure_user_exec_if_needed(self, path):
@@ -559,35 +634,6 @@ class TuxixiTerminal(Gtk.Box):
             argv = self._get_shell_argv(shell)
 
         env = os.environ.copy()
-        # Restore pristine host environment when running inside an AppImage
-        if env.pop("TUXIXI_APPIMAGE", None):
-            for var in (
-                "LD_LIBRARY_PATH",
-                "PYTHONHOME",
-                "PYTHONPATH",
-                "GI_TYPELIB_PATH",
-                "GDK_PIXBUF_MODULE_FILE",
-                "GDK_PIXBUF_MODULEDIR",
-                "GSETTINGS_SCHEMA_DIR",
-                "GIO_MODULE_DIR",
-                "GIO_EXTRA_MODULES",
-                "GTK_MODULES",
-                "GTK_DATA_PREFIX",
-                "GTK_EXE_PREFIX",
-                "XDG_DATA_DIRS",
-                "PATH",
-            ):
-                orig_key = f"TUXIXI_ORIG_{var}"
-                if orig_key in env:
-                    orig_val = env.pop(orig_key)
-                    if orig_val:
-                        env[var] = orig_val
-                    else:
-                        env.pop(var, None)
-                else:
-                    env.pop(var, None)
-            for ai_var in ("APPIMAGE", "APPDIR", "OWD", "ARGV0"):
-                env.pop(ai_var, None)
 
         for foreign_var in (
             "KITTY_WINDOW_ID", "KITTY_PID",
@@ -660,6 +706,20 @@ class TuxixiTerminal(Gtk.Box):
 
         if not ctrl:
             return False
+
+        if alt and not shift:
+            if keyval == Gdk.KEY_Left:
+                self.emit("request-resize-pane", "left")
+                return True
+            if keyval == Gdk.KEY_Right:
+                self.emit("request-resize-pane", "right")
+                return True
+            if keyval == Gdk.KEY_Up:
+                self.emit("request-resize-pane", "up")
+                return True
+            if keyval == Gdk.KEY_Down:
+                self.emit("request-resize-pane", "down")
+                return True
 
         if keyval in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_KP_Tab):
             self.emit("request-switch-tab", -1 if shift else 1)
