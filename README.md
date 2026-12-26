@@ -6,18 +6,19 @@ A customizable Linux terminal emulator built with Python 3, GTK4, and VTE.
 ![GTK4](https://img.shields.io/badge/GTK4-VTE%203.91-007ec6)
 ![Platform](https://img.shields.io/badge/Platform-Linux-4c1)
 ![License](https://img.shields.io/badge/License-GPL--3.0-dfb317)
-![Version](https://img.shields.io/badge/Version-2.3.0-7c3aed)
+![Version](https://img.shields.io/badge/Version-2.4.0-7c3aed)
 
 ## Features
 
 - Works with your real system shell (Bash, Zsh, Fish) with proper terminal identity (`TERM_PROGRAM=tuxixi`, `COLORTERM=truecolor`, native `tuxixi` process name for `fastfetch`)
 - Ghostty-style `Minimal` tab bar (hides tabs when only one is open, divides width equally on 2+ tabs) with a live `Minimal` / `Classic` switch in `Appearance → Terminal`
-- Recursive split panes (side-by-side and top/bottom) with keyboard navigation and clean shell termination (`SIGHUP`)
-- `Ctrl + Click` to open URLs and OSC 8 hyperlinks directly in your default browser
+- Recursive split panes (side-by-side and top/bottom) with keyboard navigation (`Ctrl + Shift + Arrows`), keyboard resizing (`Ctrl + Alt + Arrows`), and clean shell termination (`SIGHUP`)
+- Active process close protection — prompts before closing a pane, tab, or window while a foreground command is still running (closes immediately when the shell is idle)
+- `Ctrl + Click` and right-click (`Open Link` / `Copy Link`) for URLs and OSC 8 hyperlinks
 - Drag & Drop file/folder paths from any Linux file manager (Dolphin, Nautilus, Thunar, etc.) into the terminal
-- `Ctrl + Mouse Scroll` font zoom and automatic window size memory across sessions
-- Minimalist right-click context menu (`Copy`, `Paste`, `New Tab`, `Split Right`, `Split Down`, `Clear`, `Appearance`)
-- Minimalist Appearance Studio (`Themes`, `Fonts`, `Terminal`, `Custom`) with searchable system font picker (`Mono` / `All`), cursor shape & blink controls (`Block` / `Beam` / `Line`), inner padding (`0–24 px`), tab style, optional GTK4 GPU acceleration, live preview, custom user themes (`~/.config/tuxixi/themes.json`), and 16-color ANSI palettes
+- `Ctrl + Mouse Scroll` font zoom, `10,000`-line scrollback history, and automatic window size memory across sessions
+- Minimalist right-click context menu (`Open Link`, `Copy Link`, `Copy`, `Paste`, `New Tab`, `Split Right`, `Split Down`, `Clear`, `Appearance`)
+- Minimalist Appearance Studio (`Themes`, `Fonts`, `Terminal`, `Custom`) with searchable system font picker (`Mono` / `All`), adjustable line height (`1.00–1.30`), cursor shape & blink controls (`Block` / `Beam` / `Line`), inner padding (`0–24 px`), tab style, optional GTK4 GPU acceleration, live preview, custom user themes (`~/.config/tuxixi/themes.json`), and 16-color ANSI palettes
 - Independent text color customization with a `Keep` option across all themes, plus separate text colors for Blur/Glass modes
 - Independent theme opacity, Glass transparency mode, and dual Blur modes (pre-blurred Static wallpaper blur & customizable Smoky matte with darkness slider)
 - Optimized low-memory GTK4 / VTE footprint with instant startup, automatic memory trimming, and lazy resource loading
@@ -87,7 +88,7 @@ curl -fsSL https://raw.githubusercontent.com/Tuxixi-Foundation/TUXIXI-Terminal/m
 
 ### Manual / Offline Install
 
-1. Download `tuxixi_terminal_v2.3.0.tar.gz` and `install.sh` from the Releases page into the same folder.
+1. Download `tuxixi_terminal_v2.4.0.tar.gz` and `install.sh` from the Releases page into the same folder.
 2. Open a terminal in that folder and run:
 
 ```bash
@@ -122,6 +123,7 @@ CLI launch flags:
 - `Ctrl + Shift + D` – Split pane right (side by side)
 - `Ctrl + Shift + E` – Split pane down (top / bottom)
 - `Ctrl + Shift + Arrows` – Move focus between split panes
+- `Ctrl + Alt + Arrows` – Resize split panes
 - `Ctrl + Shift + W` – Close pane / tab
 - `Alt + 1..9` / `Ctrl + Tab` – Switch tabs
 - `Ctrl + Shift + P` – Open Appearance Studio (themes, fonts, terminal & custom)
