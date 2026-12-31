@@ -277,6 +277,30 @@ class TuxixiApplication(Gtk.Application):
             padding: 1px 7px;
             margin-right: 2px;
         }
+        .tuxixi-update-bar {
+            background-color: alpha(#7c3aed, 0.20);
+            border-bottom: 1px solid alpha(#c084fc, 0.28);
+            padding: 3px 10px;
+            min-height: 24px;
+        }
+        .tuxixi-update-label {
+            font-size: 12px;
+            color: #E9D5FF;
+        }
+        button.tuxixi-update-copy {
+            background-color: alpha(#c084fc, 0.22);
+            background-image: none;
+            color: #F5F3FF;
+            border: 1px solid alpha(#c084fc, 0.35);
+            border-radius: 4px;
+            padding: 1px 8px;
+            font-size: 11px;
+            min-height: 20px;
+            box-shadow: none;
+        }
+        button.tuxixi-update-copy:hover {
+            background-color: alpha(#c084fc, 0.36);
+        }
         window.tuxixi-studio, window.tuxixi-studio.background {
             background-color: #18181B;
             color: #E4E4E7;
