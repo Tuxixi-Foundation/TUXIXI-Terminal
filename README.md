@@ -1,4 +1,4 @@
-# TUXIXI Terminal
+a# TUXIXI Terminal
 
 A customizable Linux terminal emulator built with Python 3, GTK4, and VTE.
 
@@ -6,7 +6,7 @@ A customizable Linux terminal emulator built with Python 3, GTK4, and VTE.
 ![GTK4](https://img.shields.io/badge/GTK4-VTE%203.91-007ec6)
 ![Platform](https://img.shields.io/badge/Platform-Linux-4c1)
 ![License](https://img.shields.io/badge/License-GPL--3.0-dfb317)
-![Version](https://img.shields.io/badge/Version-2.4.0-7c3aed)
+![Version](https://img.shields.io/badge/Version-2.4.1-7c3aed)
 
 ## Features
 
@@ -88,7 +88,7 @@ curl -fsSL https://raw.githubusercontent.com/Tuxixi-Foundation/TUXIXI-Terminal/m
 
 ### Manual / Offline Install
 
-1. Download `tuxixi_terminal_v2.4.0.tar.gz` and `install.sh` from the Releases page into the same folder.
+1. Download `tuxixi_terminal_v2.4.1.tar.gz` and `install.sh` from the Releases page into the same folder.
 2. Open a terminal in that folder and run:
 
 ```bash
@@ -105,7 +105,7 @@ Available inside TUXIXI Terminal:
 - `tuxixi --help` – Show help and shortcuts
 - `tuxixi --system` / `tuxixi --sys` – System status
 - `tuxixi --ip` – Network and IP info
-- `tuxixi --version` – Version info
+- `tuxixi --about` – About TUXIXI, version, website, and repository
 - `tuxixi update` – Update files and themes (manifest-verified; for local installs)
 - `tuxixi update --self` – Update TUXIXI core files
 - `tuxixi update --theme` – Sync themes from repository
@@ -174,4 +174,4 @@ Removes TUXIXI files, desktop entries, and icons without touching system package
 
 ---
 
-**TUXIXI Terminal 2.4.0** — *More freedom. More flexibility. More TUXIXI.*
+**TUXIXI Terminal 2.3.0** — *More freedom. More flexibility. More TUXIXI.*
