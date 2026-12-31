@@ -1,5 +1,5 @@
 #!/bin/sh
-VERSION="2.4.0"
+VERSION="2.4.1"
 
 # TUXIXI Color Palette
 RESET='\033[0m'
@@ -27,7 +27,7 @@ show_help() {
 
     printf "%bCOMMANDS%b\n" "${BOLD}${CYAN}" "${RESET}"
     printf "  %btuxixi --help%b          %bDisplay help%b\n" "${LIME}" "${RESET}" "${SLATE}" "${RESET}"
-    printf "  %btuxixi --version%b       %bVersion information%b\n" "${LIME}" "${RESET}" "${SLATE}" "${RESET}"
+    printf "  %btuxixi --about%b         %bAbout TUXIXI, version & links%b\n" "${LIME}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %btuxixi --system%b        %bSystem information%b\n" "${LIME}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %btuxixi --sys%b           %bSystem information (short)%b\n" "${LIME}" "${RESET}" "${SLATE}" "${RESET}"
     printf "  %btuxixi --ip%b            %bNetwork information%b\n" "${LIME}" "${RESET}" "${SLATE}" "${RESET}"
@@ -58,6 +58,29 @@ show_help() {
     printf "  %bCtrl+Shift+N%b           %bNew window%b\n\n" "${AMBER}" "${RESET}" "${SLATE}" "${RESET}"
 
     printf "%b◆%b %bBuilt for terminal enthusiasts%b\n\n" "${PURPLE}" "${RESET}" "${SLATE}" "${RESET}"
+}
+
+
+show_about() {
+    F='\033[38;5;252m'
+    D1='\033[38;5;141m'
+    D2='\033[38;5;244m'
+    W='\033[97m'
+
+    printf '\n'
+    printf "  %b╭──────────────────────────────────╮%b\n" "${F}" "${RESET}"
+    printf "  %b│  %b▄▄▄  %b▄▄▄  ▄▄▄%b                   │%b   %b◆ TUXIXI Terminal%b %bv%s%b\n" "${F}" "${D1}" "${D2}" "${F}" "${RESET}" "${BOLD}${PURPLE}" "${RESET}" "${SLATE}" "${VERSION}" "${RESET}"
+    printf "  %b├──────────────────────────────────┤%b   %b────────────────────────────────────%b\n" "${F}" "${RESET}" "${SLATE}" "${RESET}"
+    printf "  %b│                                  │%b   %bEngine %b  %bPython 3 · GTK4 · VTE%b\n" "${F}" "${RESET}" "${CYAN}" "${RESET}" "${W}" "${RESET}"
+    printf "  %b│                                  │%b   %bLicense%b  %bGPL-3.0%b\n" "${F}" "${RESET}" "${CYAN}" "${RESET}" "${W}" "${RESET}"
+    printf "  %b│    %b▀█▄%b                           │%b   %bWebsite%b  %bhttps://tuxixi.com.tr%b\n" "${F}" "${W}" "${F}" "${RESET}" "${CYAN}" "${RESET}" "${LIME}" "${RESET}"
+    printf "  %b│      %b▀█▄%b                         │%b   %bGitHub %b  %bhttps://github.com/Tuxixi-Foundation/TUXIXI-Terminal%b\n" "${F}" "${W}" "${F}" "${RESET}" "${CYAN}" "${RESET}" "${LIME}" "${RESET}"
+    printf "  %b│        %b▀█%b                        │%b   %bContact%b  %btuxixi_team@proton.me%b\n" "${F}" "${W}" "${F}" "${RESET}" "${CYAN}" "${RESET}" "${SLATE}" "${RESET}"
+    printf "  %b│      %b▄█▀%b                         │%b\n" "${F}" "${W}" "${F}" "${RESET}"
+    printf "  %b│    %b▄█▀      ▄▄▄▄▄▄▄▄▄%b            │%b   %b◆%b %bBuilt for terminal enthusiasts%b\n" "${F}" "${W}" "${F}" "${RESET}" "${PURPLE}" "${RESET}" "${SLATE}" "${RESET}"
+    printf "  %b│                                  │%b\n" "${F}" "${RESET}"
+    printf "  %b│                                  │%b\n" "${F}" "${RESET}"
+    printf "  %b╰──────────────────────────────────╯%b\n\n" "${F}" "${RESET}"
 }
 
 
@@ -152,7 +175,7 @@ run_update() {
 case "$1" in
     --welcome) show_welcome ;;
     --help) show_help ;;
-    --version) printf "%b◆ TUXIXI Terminal%b v%s\n" "${BOLD}${PURPLE}" "${RESET}" "$VERSION" ;;
+    --about|--version) show_about ;;
     --system|--sys) show_sys ;;
     --ip) show_ip ;;
     update) run_update "$@" ;;
