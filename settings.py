@@ -12,7 +12,7 @@ gi.require_version("GObject", "2.0")
 from gi.repository import GLib, GObject
 from themes import THEME_NAMES, BLUR_MODES
 
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 
 CURSOR_SHAPES = ("block", "ibeam", "underline")
 TAB_STYLES = ("minimal", "classic")
@@ -84,6 +84,9 @@ DEFAULT_SETTINGS = {
     "window_width": 840,
     "window_height": 520,
     "snow_mode": "auto",  # "auto" (local winter) | "on" | "off"
+    "snow_fall": True,  # True = gentle falling snow in bottom strip, False = static (0% CPU)
+    "check_updates": True,  # True = background check once per 24h via manifest.json
+    "dismissed_update_version": "",  # Version dismissed by the user in the update bar
 }
 
 PREFERRED_MONO_FONTS = (
@@ -323,6 +326,23 @@ class SettingsManager(GObject.Object):
                 return True, value
             return False, None
 
+        if key == "snow_fall":
+            if isinstance(value, bool):
+                return True, value
+            return False, None
+
+        if key == "check_updates":
+            if isinstance(value, bool):
+                return True, value
+            return False, None
+
+        if key == "dismissed_update_version":
+            if value is None:
+                return True, ""
+            if isinstance(value, str):
+                return True, value.strip()[:32]
+            return False, None
+
         return True, value
 
     def _validate(self, raw):
@@ -353,6 +373,9 @@ class SettingsManager(GObject.Object):
             "window_width",
             "window_height",
             "snow_mode",
+            "snow_fall",
+            "check_updates",
+            "dismissed_update_version",
         ):
             if key in raw:
                 ok, clean_val = self._validate_value(key, raw.get(key))
