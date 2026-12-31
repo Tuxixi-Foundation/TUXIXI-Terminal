@@ -392,6 +392,16 @@ class TuxixiTerminal(Gtk.Box):
             self._context_url = None
         if self._child_pid is not None:
             try:
+                pty = self.vte.get_pty()
+                if pty is not None:
+                    fd = pty.get_fd()
+                    if fd >= 0:
+                        fg_pgid = os.tcgetpgrp(fd)
+                        if fg_pgid > 0 and fg_pgid != os.getpgrp():
+                            os.killpg(fg_pgid, signal.SIGHUP)
+            except OSError:
+                pass
+            try:
                 os.kill(self._child_pid, signal.SIGHUP)
             except OSError:
                 pass
@@ -647,9 +657,10 @@ class TuxixiTerminal(Gtk.Box):
             env.pop(foreign_var, None)
         env["TUXIXI_SESSION"] = "1"
         env["TUXIXI_BIN_DIR"] = bin_dir
+        env["TERM"] = "xterm-256color"
         env["TERM_PROGRAM"] = "tuxixi"
         env["TERM_PROGRAM_VERSION"] = APP_VERSION
-        env.setdefault("COLORTERM", "truecolor")
+        env["COLORTERM"] = "truecolor"
 
         raw_paths = env.get("PATH", "").split(os.pathsep)
         paths = []
