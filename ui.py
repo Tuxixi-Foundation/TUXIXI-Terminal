@@ -1,6 +1,7 @@
 import math
 import os
 import time
+import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -434,9 +435,34 @@ class ThemeStudioDialog(Gtk.Window):
         snow_row.append(snow_btns_box)
         page.append(snow_row)
 
+        # 7. Falling snow animation toggle
+        fall_row = self._make_setting_row(
+            "Falling Snow", "Gentle snowfall above drift (Off = 0% CPU)"
+        )
+        self.snow_fall_switch = Gtk.Switch()
+        self.snow_fall_switch.set_valign(Gtk.Align.CENTER)
+        self.snow_fall_switch.connect("notify::active", self._on_snow_fall_toggled)
+        fall_row.append(self.snow_fall_switch)
+        page.append(fall_row)
+
+        # 8. Background update check toggle
+        upd_row = self._make_setting_row(
+            "Update Check", "Notify when a new version is available (once per 24h)"
+        )
+        self.update_check_switch = Gtk.Switch()
+        self.update_check_switch.set_valign(Gtk.Align.CENTER)
+        self.update_check_switch.connect("notify::active", self._on_update_check_toggled)
+        upd_row.append(self.update_check_switch)
+        page.append(upd_row)
+
         self._sync_cursor_controls()
         self._sync_extra_controls()
-        return page
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_vexpand(True)
+        scroller.set_child(page)
+        return scroller
 
     def _build_custom_page(self):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -801,7 +827,7 @@ class ThemeStudioDialog(Gtk.Window):
             self._sync_text_color_controls()
         elif key in ("cursor_shape", "cursor_blink"):
             self._sync_cursor_controls()
-        elif key in ("padding", "gpu_acceleration", "tab_style", "snow_mode"):
+        elif key in ("padding", "gpu_acceleration", "tab_style", "snow_mode", "snow_fall", "check_updates"):
             self._sync_extra_controls()
 
     def _sync_extra_controls(self):
@@ -810,9 +836,14 @@ class ThemeStudioDialog(Gtk.Window):
             pad = int(self.settings.get("padding", DEFAULT_SETTINGS["padding"]))
             gpu = bool(self.settings.get("gpu_acceleration", False))
             snow_mode = self.settings.get("snow_mode", DEFAULT_SETTINGS["snow_mode"])
+            snow_fall = bool(self.settings.get("snow_fall", DEFAULT_SETTINGS["snow_fall"]))
+            check_updates = bool(self.settings.get("check_updates", DEFAULT_SETTINGS["check_updates"]))
             tab_style = self.settings.get("tab_style", DEFAULT_SETTINGS["tab_style"])
             self.padding_badge.set_text(f"{pad} px")
             self.gpu_switch.set_active(gpu)
+            self.snow_fall_switch.set_active(snow_fall)
+            self.snow_fall_switch.set_sensitive(snow_mode != "off")
+            self.update_check_switch.set_active(check_updates)
             for mid, btn in self._snow_btns.items():
                 if mid == snow_mode:
                     btn.add_css_class("active")
@@ -836,6 +867,32 @@ class ThemeStudioDialog(Gtk.Window):
         finally:
             self._syncing = False
         self._sync_extra_controls()
+
+    def _on_snow_fall_toggled(self, switch, _pspec=None):
+        if self._syncing:
+            return
+        enabled = bool(switch.get_active())
+        self._syncing = True
+        try:
+            self.settings.set("snow_fall", enabled)
+            self.status_lbl.set_text(
+                "Falling snow: on" if enabled else "Falling snow: off (static)"
+            )
+        finally:
+            self._syncing = False
+
+    def _on_update_check_toggled(self, switch, _pspec=None):
+        if self._syncing:
+            return
+        enabled = bool(switch.get_active())
+        self._syncing = True
+        try:
+            self.settings.set("check_updates", enabled)
+            self.status_lbl.set_text(
+                "Update notifications: on" if enabled else "Update notifications: off"
+            )
+        finally:
+            self._syncing = False
 
     def _on_tab_style_clicked(self, style_id):
         if self._syncing:
@@ -1660,50 +1717,314 @@ class TuxixiPaneContainer(Gtk.Box):
 
 
 class WinterSnowDrift(Gtk.DrawingArea):
-    """Lightweight static Cairo snow drift overlay along the bottom edge (0% idle CPU)."""
+    """Lightweight Cairo snowbank (cached surface) with optional ultra-light 20 FPS snowfall."""
 
     def __init__(self):
         super().__init__()
-        self.set_content_height(16)
+        self._enabled = False
+        self._falling = True
+        self._window_active = True
+        self._timer_id = None
+        self._tick = 0.0
+        self._cached_size = (0, 0)
+        self._cached_bank_surface = None
+        self._cached_front = ()
+        self._flakes = self._init_flakes(24)
+
+        self.set_content_height(54)
         self.set_hexpand(True)
         self.set_valign(Gtk.Align.END)
         self.set_can_target(False)
         self.set_draw_func(self._on_draw)
 
-    def _draw_ridge(self, cr, width, height, base_y, amp1, freq1, phase1, amp2, freq2, rgba):
+    @staticmethod
+    def _hash01(seed):
+        n = ((seed * 2654435761) ^ (seed >> 7)) & 0xFFFFFFFF
+        n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+        return ((n ^ (n >> 16)) & 0xFFFF) / 65535.0
+
+    def _init_flakes(self, count):
+        flakes = []
+        for k in range(count):
+            rx = self._hash01(2100 + k * 7)
+            ry = self._hash01(2101 + k * 7)
+            rs = self._hash01(2102 + k * 7)
+            rp = self._hash01(2103 + k * 7)
+            is_crystal = (k % 2 == 0)
+            # [x_norm, y_norm, radius, speed_y_norm, phase, is_crystal]
+            flakes.append([
+                rx,
+                ry,
+                (1.3 + rs * 0.9) if is_crystal else (0.7 + rs * 0.8),
+                0.0065 + rs * 0.0070,
+                rp * math.tau,
+                is_crystal,
+            ])
+        return flakes
+
+    def _sync_timer(self):
+        should_run = self._enabled and self._falling and self._window_active
+        if should_run:
+            if self._timer_id is None:
+                self._timer_id = GLib.timeout_add(50, self._on_tick)
+        else:
+            if self._timer_id is not None:
+                GLib.source_remove(self._timer_id)
+                self._timer_id = None
+
+    def set_snow_state(self, enabled, falling):
+        self._enabled = bool(enabled)
+        self._falling = bool(falling)
+        self.set_visible(self._enabled)
+        target_h = 54 if self._falling else 20
+        if self.get_content_height() != target_h:
+            self.set_content_height(target_h)
+            self._cached_size = (0, 0)
+            self._cached_bank_surface = None
+        self._sync_timer()
+        if self._enabled:
+            self.queue_draw()
+
+    def set_window_active(self, active):
+        self._window_active = bool(active)
+        self._sync_timer()
+
+    def cleanup(self):
+        self._enabled = False
+        self._sync_timer()
+        self._cached_bank_surface = None
+
+    def _on_tick(self):
+        if not (self._enabled and self._falling and self._window_active):
+            self._timer_id = None
+            return False
+        self._tick += 0.07
+        for f in self._flakes:
+            f[1] += f[3]
+            if f[1] > 1.0:
+                f[1] -= 1.0
+                f[0] = (f[0] + 0.13) % 1.0
+        self.queue_draw()
+        return True
+
+    @staticmethod
+    def _smooth_edge(x, width, margin=26.0):
+        t = min(1.0, x / margin, (width - x) / margin)
+        if t <= 0.0:
+            return 0.0
+        return t * t * (3.0 - 2.0 * t)
+
+    def _build_snow_profile(self, width, height, base_h, seed_offset, mound_spacing, max_mound_h):
+        mounds = []
+        idx = 0
+        cx = -mound_spacing * 0.35
+        while cx < width + mound_spacing:
+            r1 = self._hash01(seed_offset + idx * 3 + 1)
+            r2 = self._hash01(seed_offset + idx * 3 + 2)
+            r3 = self._hash01(seed_offset + idx * 3 + 3)
+            radius = mound_spacing * (0.68 + r1 * 0.62)
+            amp = max_mound_h * (0.40 + r2 * 0.60)
+            mounds.append((cx + (r3 - 0.5) * mound_spacing * 0.40, radius, amp))
+            cx += mound_spacing * (0.62 + r1 * 0.42)
+            idx += 1
+
+        points = []
+        step = 2
+        for x in range(0, width + step, step):
+            px = min(x, width)
+            edge = self._smooth_edge(px, width)
+            # Smooth-max blend of plump cosine snow pillows (soft, realistic drifts)
+            pillows = 0.0
+            for mx, mr, ma in mounds:
+                d = abs(px - mx)
+                if d < mr:
+                    val = ma * 0.5 * (1.0 + math.cos(math.pi * d / mr))
+                    # Smooth union avoids sharp valley creases
+                    pillows = max(pillows, val) + min(pillows, val) * 0.14
+            # Very soft wind-sculpted surface undulation
+            soft_rip = math.sin(px * 0.085 + seed_offset) * 0.45
+            snow_h = max(0.0, (base_h + pillows + soft_rip) * edge)
+            points.append((px, height - snow_h))
+        return points, mounds
+
+    def _trace_drift_path(self, cr, width, height, points):
         cr.new_path()
         cr.move_to(0, height)
-        step = 6
-        x = 0
-        while x <= width + step:
-            cx = min(x, width)
-            edge = min(1.0, cx / 24.0, (width - cx) / 24.0)
-            wave = (
-                math.sin(cx * freq1 + phase1) * amp1
-                + math.sin(cx * freq2 + phase1 * 1.7) * amp2
-                + math.sin(cx * 0.14 + phase1 * 0.5) * 1.0
-            )
-            y = height - max(0.0, (base_y + wave) * edge)
-            cr.line_to(cx, y)
-            x += step
+        for px, py in points:
+            cr.line_to(px, py)
         cr.line_to(width, height)
         cr.close_path()
-        cr.set_source_rgba(*rgba)
+
+    def _paint_drift_layer(
+        self, cr, width, height, points, mounds,
+        top_rgba, mid_rgba, bot_rgba, glow=False, radial_shade=False,
+    ):
+        if glow and len(points) > 2:
+            # Soft atmospheric snow-edge frost glow (no harsh cutout edge)
+            for lw, alpha in ((5.0, 0.09), (2.4, 0.18)):
+                cr.new_path()
+                cr.move_to(points[0][0], points[0][1])
+                for px, py in points[1:]:
+                    cr.line_to(px, py)
+                cr.set_source_rgba(0.90, 0.96, 1.0, alpha)
+                cr.set_line_width(lw)
+                cr.set_line_join(cairo.LINE_JOIN_ROUND)
+                cr.stroke()
+
+        self._trace_drift_path(cr, width, height, points)
+        min_y = min(py for _, py in points)
+        grad = cairo.LinearGradient(0, min_y, 0, height)
+        grad.add_color_stop_rgba(0.0, *top_rgba)
+        grad.add_color_stop_rgba(0.52, *mid_rgba)
+        grad.add_color_stop_rgba(1.0, *bot_rgba)
+        cr.set_source(grad)
         cr.fill()
+
+        if radial_shade and mounds:
+            # Subtle 3D pillowy crown highlights and soft ice-blue crevices clipped to snowbank
+            cr.save()
+            self._trace_drift_path(cr, width, height, points)
+            cr.clip()
+            for mx, mr, ma in mounds:
+                if mx < -mr or mx > width + mr:
+                    continue
+                cy = height - ma * 0.65 - 3.5
+                rg = cairo.RadialGradient(mx, cy - 2.0, 1.0, mx, cy + 4.0, mr * 0.95)
+                rg.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.55)
+                rg.add_color_stop_rgba(0.60, 0.95, 0.98, 1.0, 0.14)
+                rg.add_color_stop_rgba(1.0, 0.88, 0.94, 1.0, 0.0)
+                cr.set_source(rg)
+                cr.rectangle(mx - mr, min_y - 2, mr * 2, height - min_y + 4)
+                cr.fill()
+
+            # Soft scattered snow-crystal micro-glints near sunlit tops
+            n_pts = len(points)
+            for k in range(max(12, width // 34)):
+                r1 = self._hash01(5100 + k * 5)
+                r2 = self._hash01(5101 + k * 5)
+                r3 = self._hash01(5102 + k * 5)
+                idx = min(n_pts - 2, max(1, int(r1 * (n_pts - 2))))
+                px, py = points[idx]
+                depth = height - py
+                if depth < 4.0:
+                    continue
+                gy = py + 1.5 + r2 * min(depth - 2.5, 6.0)
+                cr.arc(px + (r3 - 0.5) * 3.0, gy, 0.6 + r3 * 0.75, 0, math.tau)
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.55 + r2 * 0.40)
+                cr.fill()
+            cr.restore()
+
+    def _ensure_cached_bank(self, width, height):
+        if self._cached_size == (width, height) and self._cached_bank_surface is not None:
+            return
+        self._cached_size = (width, height)
+        back_pts, back_mounds = self._build_snow_profile(
+            width, height, base_h=4.6, seed_offset=101,
+            mound_spacing=64.0, max_mound_h=6.2,
+        )
+        front_pts, front_mounds = self._build_snow_profile(
+            width, height, base_h=3.0, seed_offset=307,
+            mound_spacing=44.0, max_mound_h=5.0,
+        )
+        self._cached_front = front_pts
+
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
+        scr = cairo.Context(surf)
+        # 1. Soft frosty background snowdrift (pale snow-blue, blends seamlessly)
+        self._paint_drift_layer(
+            scr, width, height, back_pts, back_mounds,
+            top_rgba=(0.88, 0.94, 1.0, 0.80),
+            mid_rgba=(0.80, 0.88, 0.97, 0.76),
+            bot_rgba=(0.72, 0.82, 0.94, 0.74),
+            glow=True, radial_shade=False,
+        )
+        # 2. Lush foreground piled snowdrift with 3D pillow shading & soft snow glow
+        self._paint_drift_layer(
+            scr, width, height, front_pts, front_mounds,
+            top_rgba=(1.0, 1.0, 1.0, 0.99),
+            mid_rgba=(0.95, 0.98, 1.0, 0.98),
+            bot_rgba=(0.82, 0.89, 0.97, 0.97),
+            glow=True, radial_shade=True,
+        )
+        self._cached_bank_surface = surf
+
+    def _draw_crystal(self, cr, fx, fy, arm, angle, alpha):
+        """Draw a real 6-arm branched snowflake crystal (❄)."""
+        cr.set_source_rgba(0.97, 0.99, 1.0, alpha)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_line_width(max(0.65, arm * 0.22))
+        branch_pos = arm * 0.58
+        branch_len = arm * 0.36
+        for a in range(6):
+            ang = a * (math.pi / 3.0) + angle
+            ca = math.cos(ang)
+            sa = math.sin(ang)
+            # Main spoke
+            cr.move_to(fx, fy)
+            cr.line_to(fx + ca * arm, fy + sa * arm)
+            # Tiny V-branches near the tip when large enough
+            if arm >= 2.1:
+                bx = fx + ca * branch_pos
+                by = fy + sa * branch_pos
+                for side in (-0.65, 0.65):
+                    bang = ang + side
+                    cr.move_to(bx, by)
+                    cr.line_to(bx + math.cos(bang) * branch_len, by + math.sin(bang) * branch_len)
+        cr.stroke()
+
+    def _draw_falling_flakes(self, cr, width, height):
+        usable_h = max(14.0, height - 7.0)
+        for x_norm, y_norm, rad, _spd, phase, is_crystal in self._flakes:
+            fx = x_norm * width + math.sin(self._tick + phase) * 10.0
+            if fx < 6.0 or fx > width - 6.0:
+                continue
+            fy = y_norm * usable_h
+            fade_in = min(1.0, fy / 18.0)
+            fade_out = min(1.0, max(0.0, (usable_h - fy) / 11.0))
+            alpha = fade_in * fade_out * (0.62 if is_crystal else 0.52)
+            if alpha <= 0.03:
+                continue
+            if is_crystal:
+                self._draw_crystal(cr, fx, fy, rad + 0.95, phase + self._tick * 0.30, min(0.92, alpha * 1.25))
+            else:
+                cr.arc(fx, fy, rad, 0, math.tau)
+                cr.set_source_rgba(0.97, 0.99, 1.0, alpha)
+                cr.fill()
+
+    def _draw_static_snowflakes(self, cr, width, height, front_points):
+        n_pts = len(front_points)
+        if n_pts < 6:
+            return
+        flake_count = max(12, width // 42)
+        for k in range(flake_count):
+            rx = self._hash01(1400 + k * 5)
+            ry = self._hash01(1401 + k * 5)
+            rs = self._hash01(1402 + k * 5)
+            fx = 18.0 + rx * max(1.0, width - 36.0)
+            idx = min(n_pts - 1, max(0, int(fx // 2)))
+            crest_y = front_points[idx][1]
+            fy = max(3.0, crest_y - 2.5 - ry * max(2.0, crest_y - 5.0))
+            if k % 2 == 0 and fy > 4.0:
+                self._draw_crystal(cr, fx, fy, 2.4 + rs * 1.2, rs, 0.65 + rs * 0.25)
+            else:
+                cr.arc(fx, fy, 0.75 + rs * 0.95, 0, math.tau)
+                cr.set_source_rgba(0.97, 0.99, 1.0, 0.45 + rs * 0.40)
+                cr.fill()
 
     def _on_draw(self, _area, cr, width, height):
         if width <= 0 or height <= 0:
             return
-        self._draw_ridge(
-            cr, width, height,
-            base_y=8.5, amp1=2.8, freq1=0.022, phase1=0.6,
-            amp2=1.4, freq2=0.065, rgba=(0.82, 0.88, 0.96, 0.42),
-        )
-        self._draw_ridge(
-            cr, width, height,
-            base_y=5.8, amp1=2.2, freq1=0.031, phase1=2.1,
-            amp2=1.2, freq2=0.082, rgba=(0.95, 0.97, 1.0, 0.88),
-        )
+        self._ensure_cached_bank(width, height)
+
+        if self._falling:
+            self._draw_falling_flakes(cr, width, height)
+
+        if self._cached_bank_surface is not None:
+            cr.set_source_surface(self._cached_bank_surface, 0, 0)
+            cr.paint()
+
+        if not self._falling:
+            self._draw_static_snowflakes(cr, width, height, self._cached_front)
 
 
 class TuxixiWindow(Gtk.ApplicationWindow):
@@ -1732,6 +2053,9 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         self._last_wallpaper_check = 0.0
         self._last_win_title = "TUXIXI"
         self._title_debounce_id = None
+        self._update_check_timer_id = None
+        self._available_update_ver = None
+        self._available_update_cmd = None
         self.add_css_class("tuxixi-main-window")
 
         self.overlay = Gtk.Overlay()
@@ -1808,6 +2132,32 @@ class TuxixiWindow(Gtk.ApplicationWindow):
 
         root_box.append(self.tabbar)
 
+        # Slim dismissible update bar (hidden until a newer version is detected)
+        self.update_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.update_bar.add_css_class("tuxixi-update-bar")
+        self.update_bar.set_visible(False)
+
+        self.update_bar_label = Gtk.Label(label="", xalign=0)
+        self.update_bar_label.add_css_class("tuxixi-update-label")
+        self.update_bar_label.set_hexpand(True)
+        self.update_bar_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.update_bar.append(self.update_bar_label)
+
+        self.update_copy_btn = Gtk.Button(label="Copy")
+        self.update_copy_btn.add_css_class("tuxixi-update-copy")
+        self.update_copy_btn.set_can_focus(False)
+        self.update_copy_btn.connect("clicked", self._on_update_copy_clicked)
+        self.update_bar.append(self.update_copy_btn)
+
+        update_close_btn = Gtk.Button(label="×")
+        update_close_btn.add_css_class("tuxixi-tab-close")
+        update_close_btn.set_can_focus(False)
+        update_close_btn.set_tooltip_text("Dismiss")
+        update_close_btn.connect("clicked", self._on_update_dismiss_clicked)
+        self.update_bar.append(update_close_btn)
+
+        root_box.append(self.update_bar)
+
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
         self.stack.set_hexpand(True)
@@ -1815,10 +2165,8 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         root_box.append(self.stack)
 
         self.snow_drift = WinterSnowDrift()
-        self.snow_drift.set_visible(
-            is_snow_active(self.settings.get("snow_mode", DEFAULT_SETTINGS["snow_mode"]))
-        )
         self.overlay.add_overlay(self.snow_drift)
+        self._sync_snow_overlay()
 
         self._settings_handler_id = self.settings.connect(
             "settings-changed", self._on_settings_changed
@@ -1828,6 +2176,79 @@ class TuxixiWindow(Gtk.ApplicationWindow):
 
         self.add_tab(cwd=cwd, command_argv=command_argv)
         self._apply_blur_state()
+
+        if (
+            self.settings.get("check_updates", True)
+            and not getattr(self.app, "_update_checked_this_session", False)
+        ):
+            self.app._update_checked_this_session = True
+            self._update_check_timer_id = GLib.timeout_add_seconds(
+                2, self._start_update_check
+            )
+
+    def _start_update_check(self):
+        self._update_check_timer_id = None
+        if self._is_closed or not self.settings.get("check_updates", True):
+            return False
+
+        import threading
+
+        def _worker():
+            try:
+                from updater import check_update_available
+
+                result = check_update_available(current_version=APP_VERSION)
+            except Exception:
+                result = None
+            if result is not None:
+                latest_ver, update_cmd = result
+                GLib.idle_add(self._show_update_bar, latest_ver, update_cmd)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return False
+
+    def _show_update_bar(self, latest_ver, update_cmd):
+        if self._is_closed or not self.settings.get("check_updates", True):
+            return False
+        dismissed = self.settings.get("dismissed_update_version", "")
+        if dismissed == latest_ver:
+            return False
+        self._available_update_ver = latest_ver
+        self._available_update_cmd = update_cmd
+        self.update_bar_label.set_text(
+            f"◆ TUXIXI v{latest_ver} is available — update with: {update_cmd}"
+        )
+        self.update_copy_btn.set_label("Copy")
+        self.update_bar.set_visible(True)
+        return False
+
+    def _on_update_copy_clicked(self, _btn):
+        if not self._available_update_cmd:
+            return
+        try:
+            clipboard = self.get_clipboard()
+            if clipboard is not None:
+                clipboard.set(self._available_update_cmd)
+                self.update_copy_btn.set_label("Copied!")
+                GLib.timeout_add(
+                    1500,
+                    lambda: (
+                        self.update_copy_btn.set_label("Copy")
+                        if not self._is_closed
+                        else None,
+                        False,
+                    )[1],
+                )
+        except Exception:
+            pass
+
+    def _on_update_dismiss_clicked(self, _btn):
+        self.update_bar.set_visible(False)
+        if self._available_update_ver:
+            self.settings.set("dismissed_update_version", self._available_update_ver)
+        active = self._get_active_container()
+        if active is not None:
+            active.grab_active_focus()
 
     def open_theme_studio(self):
         if self._studio_dialog is not None:
@@ -1842,12 +2263,19 @@ class TuxixiWindow(Gtk.ApplicationWindow):
         GLib.idle_add(lambda: (trim_memory(), False)[1])
         return False
 
+    def _sync_snow_overlay(self):
+        enabled = is_snow_active(
+            self.settings.get("snow_mode", DEFAULT_SETTINGS["snow_mode"])
+        )
+        falling = bool(self.settings.get("snow_fall", DEFAULT_SETTINGS["snow_fall"]))
+        self.snow_drift.set_snow_state(enabled, falling)
+
     def _on_window_active_changed(self, _window, _pspec):
-        if (
-            not self._is_closed
-            and self.is_active()
-            and self.settings.get("blur_mode", "off") == "static"
-        ):
+        if self._is_closed:
+            return
+        active = self.is_active()
+        self.snow_drift.set_window_active(active)
+        if active and self.settings.get("blur_mode", "off") == "static":
             self._refresh_static_blur_layer(force=False)
 
     def _refresh_static_blur_layer(self, force=False):
@@ -2037,6 +2465,9 @@ class TuxixiWindow(Gtk.ApplicationWindow):
 
         def _on_cancel(_b=None):
             _dismiss()
+            active = self._get_active_container()
+            if active is not None:
+                active.grab_active_focus()
 
         def _on_confirm(_b=None):
             _dismiss()
@@ -2090,6 +2521,10 @@ class TuxixiWindow(Gtk.ApplicationWindow):
                 self.settings.set("window_width", w)
                 self.settings.set("window_height", h)
         self._is_closed = True
+        self.snow_drift.cleanup()
+        if self._update_check_timer_id is not None:
+            GLib.source_remove(self._update_check_timer_id)
+            self._update_check_timer_id = None
         if self._confirm_dialog is not None:
             dlg = self._confirm_dialog
             self._confirm_dialog = None
@@ -2118,10 +2553,11 @@ class TuxixiWindow(Gtk.ApplicationWindow):
             self._apply_blur_state()
         elif key == "tab_style":
             self._update_tabs_visibility()
-        elif key == "snow_mode":
-            self.snow_drift.set_visible(
-                is_snow_active(self.settings.get("snow_mode", DEFAULT_SETTINGS["snow_mode"]))
-            )
+        elif key in ("snow_mode", "snow_fall"):
+            self._sync_snow_overlay()
+        elif key == "check_updates":
+            if not self.settings.get("check_updates", True):
+                self.update_bar.set_visible(False)
 
     def _apply_blur_state(self):
         blur_mode = self.settings.get("blur_mode", "off")
