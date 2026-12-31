@@ -8,11 +8,12 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 MANIFEST_SCHEMA = 1
 MANIFEST_FILENAME = "manifest.json"
 
@@ -497,6 +498,90 @@ def _commit_staged_with_rollback(staged: list, backup_dir: str) -> None:
                 file=sys.stderr,
             )
         raise
+
+
+def _parse_version_tuple(version_str):
+    if not isinstance(version_str, str):
+        return ()
+    parts = re.findall(r"\d+", version_str)
+    return tuple(int(p) for p in parts[:4])
+
+
+def get_update_command(project_dir=None):
+    """Return the appropriate update command for the current installation type."""
+    root_dir = project_dir or os.path.dirname(os.path.abspath(__file__))
+    if os.access(root_dir, os.W_OK):
+        return "tuxixi update"
+    if shutil.which("pacman"):
+        return "sudo pacman -Syu"
+    if shutil.which("apt") or shutil.which("apt-get"):
+        return "sudo apt update && sudo apt upgrade"
+    if shutil.which("dnf"):
+        return "sudo dnf upgrade"
+    return "tuxixi update"
+
+
+def check_update_available(
+    current_version=APP_VERSION,
+    project_dir=None,
+    cache_path=None,
+    interval_seconds=86400,
+):
+    """Check (at most once per 24h) if a newer TUXIXI version is in manifest.json.
+
+    Returns (latest_version, update_command) if an update is available, else None.
+    Silent on all network or filesystem errors.
+    """
+    if cache_path is None:
+        cache_base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+        cache_path = os.path.join(cache_base, "tuxixi", "update_check.json")
+
+    now = time.time()
+    latest_ver = None
+
+    try:
+        if os.path.isfile(cache_path):
+            with open(cache_path, "r", encoding="utf-8") as f:
+                cached = json.load(f)
+            if isinstance(cached, dict):
+                checked_at = float(cached.get("checked_at", 0))
+                if (now - checked_at) < interval_seconds:
+                    ver = cached.get("latest_version")
+                    if isinstance(ver, str) and ver.strip():
+                        latest_ver = ver.strip()
+    except Exception:
+        latest_ver = None
+
+    if latest_ver is None:
+        try:
+            url = f"{REPO_RAW_BASE}/{MANIFEST_FILENAME}"
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": f"TUXIXI-Terminal/{current_version}"},
+            )
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                raw = resp.read(MAX_MANIFEST_BYTES)
+            data = json.loads(raw.decode("utf-8"))
+            ver = data.get("version")
+            if isinstance(ver, str) and ver.strip():
+                latest_ver = ver.strip()
+                try:
+                    os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+                    with open(cache_path, "w", encoding="utf-8") as f:
+                        json.dump(
+                            {"checked_at": now, "latest_version": latest_ver},
+                            f,
+                        )
+                except OSError:
+                    pass
+        except Exception:
+            return None
+
+    cur_tuple = _parse_version_tuple(current_version)
+    new_tuple = _parse_version_tuple(latest_ver)
+    if new_tuple and cur_tuple and new_tuple > cur_tuple:
+        return latest_ver, get_update_command(project_dir=project_dir)
+    return None
 
 
 def run_update(
